@@ -1,71 +1,64 @@
 package com.chargetune.tuner.ui.pages
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.chargetune.tuner.core.Change
 import com.chargetune.tuner.core.ParaRow
 import com.chargetune.tuner.state.AppState
-import com.chargetune.tuner.ui.components.SectionCard
-import com.chargetune.tuner.ui.components.StatusBadgeChip
-import com.chargetune.tuner.ui.components.rememberAppBackdrop
+import com.chargetune.tuner.ui.components.*
 import com.chargetune.tuner.ui.theme.ChargeTuneColors
-import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private val OvpOptions = listOf("保留", "开启", "去除")
 
@@ -74,176 +67,149 @@ private val OvpOptions = listOf("保留", "开启", "去除")
  */
 @Composable
 fun ChargePage(
+    scroll: androidx.compose.foundation.lazy.LazyListState,
     app: AppState,
     bottomInsetPadding: Dp,
     onRequestFlashConfirm: () -> Unit,
     onRequestRollbackConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pageBackdrop = rememberAppBackdrop(app.enableGlass)
-    val scrollBehavior = MiuixScrollBehavior()
-    val listState = rememberLazyListState()
-    val isScrolled by remember(listState) {
-        derivedStateOf { listState.canScrollBackward }
-    }
+    LiquidPage("充电调校", bottomInsetPadding, modifier, scroll = scroll, actions = {
+        PillAction("刷新", !app.busy) { app.init() }
+    }) {
+        val live = app.live
+        if (live != null && app.rooted) {
+            item(key = "module_charge") { ModuleChargeCard(app, live) }
+        } else if (app.qtiLimit != null && app.rooted) {
+            item(key = "qti_limit") {
+                SmallTitle(text = "系统限流")
+                QtiChargeCard(app)
+            }
+        }
+        if (live == null && app.oplusDevice && app.rooted) {
+            item(key = "slow_charge") {
+                SmallTitle(text = "系统慢充")
+                SlowChargeCard(app)
+            }
+        }
+        // 设备与 Root 状态卡片
+        item(key = "root_or_device") {
+            if (!app.rooted) {
+                RootMissingCard(app = app)
+            } else {
+                DeviceInfoCard(app = app)
+            }
+        }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            GlassTopAppBar(
-                title = "充电调校",
-                largeTitle = "充电调校",
-                subtitle = if (app.rooted) {
-                    app.deviceInfo.ifBlank { "读取中…" }
-                } else {
-                    "DTBO 分区与充电策略调校"
-                },
-                isContentScrolled = isScrolled,
-                progressiveBlur = app.enableGlass,
-                backdrop = pageBackdrop,
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    GlassIconButton(
-                        onClick = { app.init() },
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Refresh.toImageVector(),
-                            contentDescription = "刷新环境",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
-        ) {
-            LazyColumn(
-                state = listState,
-                overscrollEffect = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scrollEndHaptic()
-                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 6.dp,
-                    bottom = maxOf(innerPadding.calculateBottomPadding(), bottomInsetPadding) + 20.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // 设备与 Root 状态卡片
-                item(key = "root_or_device") {
-                    if (!app.rooted) {
-                        RootMissingCard(app = app)
-                    } else {
-                        DeviceInfoCard(app = app)
-                    }
+        item(key = "section_backup") {
+            SmallTitle(text = if (app.imgPath.isBlank()) "选择镜像" else "1. 选择镜像")
+            BackupCard(app = app)
+        }
+        if (app.imgPath.isBlank()) {
+            item(key = "compatibility") {
+                SectionCard {
+                    CardTitle("镜像支持范围")
+                    Spacer(Modifier.height(14.dp))
+                    DeviceRow("红米 K90", "annibale · P11", "ATL / LWN")
+                    DeviceRow("红米 K90 Ultra · 至尊版", "warsaw · P12X", "ATL / COSLIGHT")
+                    DeviceRow("小米 13 Pro", "nuwa", "四档热限流")
+                    DeviceRow("小米 MIX 4", "odin", "四档热限流")
+                    DeviceRow("一加 Ace 6 至尊版", "25815", "11 个温区")
+                    DeviceRow("真我 GT7 Pro", "24600 / 24671 / 24670", "9 个温区")
+                    Caption("根据镜像内的主板、电芯和策略表自动识别。保留原版 MCA 入口，带厂商签名的载荷修改后需重新签名。")
                 }
+            }
+        }
 
-                // 1. 备份原厂分区
-                item(key = "section_backup") {
-                    SmallTitle(text = "1. 备份原厂分区")
-                    BackupCard(app = app)
+        val image = app.chargeImage
+        val selected = app.profile
+        if (image != null && selected != null) {
+            item(key = "profile") {
+                SmallTitle(text = "2. 机型与策略")
+                if (selected.mca != null) McaOverview(app, image, selected.mca)
+                else ProfileCard(app, image, selected)
+            }
+            if (selected.mca != null && app.imageInfo == null) {
+                item(key = "mca_${image.sha}") {
+                    SmallTitle(text = "3. 功率与电流上限")
+                    McaEditor(app, selected.mca)
                 }
+            } else if (selected.mca == null) item(key = "edit_${image.sha}_${selected.id}") {
+                SmallTitle(text = "3. 调校目标")
+                ProfileEditor(app, selected)
+            }
+        }
 
-                // 2. 当前镜像参数
-                app.imageInfo?.let { info ->
-                    item(key = "section_image_info") {
-                        SmallTitle(text = "2. 当前镜像参数")
-                        ImageInfoCard(
-                            thermalDisabled = info.thermalDisabled,
-                            maxVbatMv = info.maxVbatMv,
-                            chargeFvMv = info.chargeFvMv,
-                            nodeCount = info.nodeCount,
-                            hasAvb = info.hasAvb,
-                            paraRows = info.paraRows,
-                        )
-                    }
-                }
+        // 2. 当前镜像参数
+        app.imageInfo?.let { info ->
+            item(key = "section_image_info") {
+                SmallTitle(text = if (selected?.mca == null) "2. 当前镜像参数" else "原版 MCA 参数")
+                ImageInfoCard(
+                    thermalDisabled = info.thermalDisabled,
+                    maxVbatMv = info.maxVbatMv,
+                    chargeFvMv = info.chargeFvMv,
+                    nodeCount = info.nodeCount,
+                    hasAvb = info.hasAvb,
+                    paraRows = info.paraRows,
+                )
+            }
+        }
 
-                // 3. 调校目标
-                item(key = "section_tuning") {
-                    SmallTitle(text = "3. 调校目标")
-                    TuningTargetCard(app = app)
-                }
+        if (app.imageInfo?.hasQuickCharge == true) {
+            item(key = "section_tuning") {
+                SmallTitle(text = "3. 调校目标")
+                TuningTargetCard(app = app)
+            }
+        } else if (app.imageInfo != null) {
+            item { SectionCard { Text("没有识别到支持的充电节点，此镜像仅供查看。") } }
+        }
 
-                // 改动明细
-                if (app.changes.isNotEmpty()) {
-                    item(key = "section_changes_header") {
-                        SmallTitle(text = "改动明细")
-                    }
-                    item(key = "section_changes_card") {
-                        SectionCard(insideMargin = PaddingValues(16.dp)) {
-                            app.changes.forEachIndexed { idx, change ->
-                                ChangeRow(change = change)
-                                if (idx < app.changes.lastIndex) {
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                                }
-                            }
-                        }
-                    }
-                }
+        // Keep the export / recovery actions above long per-table change lists.
+        if (app.patchedPath != null || (!app.imported && app.hasSlot && app.backup?.canRestore == true)) {
+            item(key = "section_flash") {
+                SmallTitle(text = if (app.patchedPath != null) "4. 处理结果" else "备份恢复")
+                FlashCard(
+                    app = app,
+                    onRequestFlashConfirm = onRequestFlashConfirm,
+                    onRequestRollbackConfirm = onRequestRollbackConfirm,
+                )
+            }
+        }
 
-                // 4. 刷入
-                item(key = "section_flash") {
-                    SmallTitle(text = "4. 刷入")
-                    FlashCard(
-                        app = app,
-                        onRequestFlashConfirm = onRequestFlashConfirm,
-                        onRequestRollbackConfirm = onRequestRollbackConfirm,
-                    )
-                }
+        // 改动明细
+        if (app.changes.isNotEmpty()) {
+            item(key = "section_changes_header") {
+                SmallTitle(text = "改动明细  ·  ${app.changes.size} 项")
+            }
+            itemsIndexed(app.changes, key = { i, _ -> "change_$i" }) { _, change ->
+                SectionCard(insideMargin = PaddingValues(14.dp)) { ChangeRow(change = change) }
             }
         }
     }
 }
 
 @Composable
+private fun DeviceRow(model: String, id: String, capability: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(model, color = Ocean.ink, fontWeight = FontWeight.Medium)
+            Caption(id)
+        }
+        StatusBadgeChip(capability, Ocean.accent)
+    }
+    Spacer(Modifier.height(14.dp))
+}
+
+@Composable
 private fun RootMissingCard(app: AppState) {
     SectionCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "未获取 root 权限",
-                style = MiuixTheme.textStyles.headline1,
-                fontWeight = FontWeight.SemiBold,
-                color = ChargeTuneColors.DangerRed,
-            )
-            StatusBadgeChip(
-                text = "需要授权",
-                accentColor = ChargeTuneColors.DangerRed,
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                CardTitle("离线编辑")
+                Caption("支持导入、预览和导出镜像")
+            }
+            PillAction("授权 root", !app.busy) { app.requestRoot() }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "本工具需要读写 dtbo 分区。点下方按钮会让 root 管理器弹出授权面板。",
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        app.rootError?.takeIf { it.isNotBlank() }?.let { err ->
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = err,
-                style = MiuixTheme.textStyles.footnote1,
-                color = ChargeTuneColors.DangerRed,
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        TextButton(
-            text = "请求 root 授权",
-            onClick = { app.requestRoot() },
-            enabled = !app.busy,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 
@@ -266,8 +232,8 @@ private fun DeviceInfoCard(app: AppState) {
                     accentColor = ChargeTuneColors.SuccessGreen,
                 )
                 StatusBadgeChip(
-                    text = "dtbo_${app.activeSlot}",
-                    accentColor = ChargeTuneColors.BrandOrange,
+                    text = if (app.hasSlot) "dtbo_${app.activeSlot}" else "未确认槽位",
+                    accentColor = ChargeTuneColors.OceanBlue,
                 )
             }
         }
@@ -279,7 +245,7 @@ private fun DeviceInfoCard(app: AppState) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "当前槽位 dtbo_${app.activeSlot}" + if (app.slots.isNotEmpty()) {
+            text = (if (app.hasSlot) "当前槽位 dtbo_${app.activeSlot}" else "无法确认当前分区，仅支持离线编辑") + if (app.slots.isNotEmpty()) {
                 "  ·  " + app.slots.joinToString(" / ") { "${it.name} (${formatBytes(it.size)})" }
             } else {
                 ""
@@ -292,13 +258,20 @@ private fun DeviceInfoCard(app: AppState) {
 
 @Composable
 private fun BackupCard(app: AppState) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(app::importImage)
+    }
     SectionCard {
         Text(
-            text = "刷入前必须先备份。备份保存在 /data/adb/chargetune，回滚只依赖它。",
+            text = when {
+                app.imported -> "当前为离线镜像，可导出修改结果。不会写入本机分区。"
+                app.hasSlot -> "本机备份存放在 /data/adb/chargetune。导入的外部文件只能离线编辑。"
+                else -> "选择 DTBO 分区的 .img 文件，自动识别机型和可修改的充电策略。"
+            },
             style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
-        app.backup?.let { b ->
+        app.backup?.takeUnless { app.imported }?.let { b ->
             Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
@@ -309,7 +282,7 @@ private fun BackupCard(app: AppState) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "已备份：${b.path}",
+                        text = "同版本首次备份  ${b.path}",
                         style = MiuixTheme.textStyles.footnote1,
                         fontFamily = FontFamily.Monospace,
                         color = MiuixTheme.colorScheme.onSurface,
@@ -323,13 +296,22 @@ private fun BackupCard(app: AppState) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        TextButton(
-            text = if (app.backup == null) "备份并读取当前分区" else "重新备份",
-            onClick = { app.backupAndLoad() },
-            enabled = !app.busy && app.rooted,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
+        PillAction(
+            label = if (app.imported) "更换本地镜像" else "导入本地 DTBO",
+            onClick = { picker.launch(arrayOf("*/*")) },
+            enabled = !app.busy,
+            primary = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (app.hasSlot) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                text = "备份并读取本机 dtbo_${app.activeSlot}",
+                onClick = app::backupAndLoad,
+                enabled = !app.busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -346,7 +328,7 @@ private fun ImageInfoCard(
         InfoLine(
             label = "充电温控",
             value = if (thermalDisabled) "已关闭" else "开启中",
-            accent = if (thermalDisabled) ChargeTuneColors.BrandOrange else ChargeTuneColors.SuccessGreen,
+            accent = if (thermalDisabled) ChargeTuneColors.OceanBlue else ChargeTuneColors.SuccessGreen,
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         InfoLine(
@@ -388,7 +370,7 @@ private fun ImageInfoCard(
 }
 
 @Composable
-private fun InfoLine(
+internal fun InfoLine(
     label: String,
     value: String,
     accent: androidx.compose.ui.graphics.Color? = null,
@@ -561,46 +543,48 @@ private fun TuningTargetCard(app: AppState) {
 }
 
 @Composable
-private fun NumericField(
+internal fun NumericField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
     hint: String,
 ) {
     val focusManager = LocalFocusManager.current
-    val state = rememberTextFieldState(initialText = value)
-
-    LaunchedEffect(value) {
-        if (state.text.toString() != value) {
-            state.setTextAndPlaceCursorAtEnd(value)
-        }
-    }
-    LaunchedEffect(state) {
-        snapshotFlow { state.text.toString() }
-            .distinctUntilChanged()
-            .collect { current ->
-                if (current != value) onValueChange(current)
-            }
-    }
-
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    val dark = LocalOceanDark.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextField(
-            state = state,
-            label = label,
-            lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                imeAction = ImeAction.Done,
-            ),
-            onKeyboardAction = { focusManager.clearFocus() },
-            modifier = Modifier.fillMaxWidth(),
+        // The value shown, validated and submitted must always be the same string.
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Ocean.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End),
+            cursorBrush = SolidColor(Ocean.accent),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label },
+            decorationBox = { editor ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape)
+                        .background(if (dark) Ocean.ink.copy(.07f) else androidx.compose.ui.graphics.Color.White.copy(.6f))
+                        .border(if (focused) 1.5.dp else 1.dp, if (focused) Ocean.accent else Ocean.line, shape)
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(label, color = if (focused) Ocean.accent else Ocean.ink, fontSize = 15.sp,
+                        modifier = Modifier.weight(1.5f))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        if (value.isEmpty() && !focused) Caption("输入数值")
+                        editor()
+                    }
+                }
+            },
         )
-        Text(
-            text = hint,
-            style = MiuixTheme.textStyles.footnote2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+        Caption(hint, Modifier.padding(start = 4.dp))
     }
 }
 
@@ -613,27 +597,18 @@ private fun ChangeRow(change: Change) {
             fontFamily = FontFamily.Monospace,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = change.before,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "→",
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.primary,
-            )
-            Text(
-                text = change.after,
-                style = MiuixTheme.textStyles.body2,
-                fontWeight = FontWeight.SemiBold,
-                color = ChargeTuneColors.BrandOrange,
-            )
-        }
+        val accent = MiuixTheme.colorScheme.primary
+        Text(
+            text = buildAnnotatedString {
+                append(change.before)
+                withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
+                    append("  →  ")
+                    append(change.after)
+                }
+            },
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -643,61 +618,55 @@ private fun FlashCard(
     onRequestFlashConfirm: () -> Unit,
     onRequestRollbackConfirm: () -> Unit,
 ) {
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        it?.let(app::exportImage)
+    }
     SectionCard {
-        if (app.patchedPath != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (app.patchedPath != null) {
+                val payload = app.chargeImage?.payloadOnly == true
+                val verified = app.patchedAvb == true
                 Text(
-                    text = "镜像已生成",
+                    text = when {
+                        payload -> "已生成未签名载荷，不能直接刷入"
+                        verified && app.canWriteSource -> "镜像已生成，AVB 摘要一致"
+                        verified -> "镜像已生成，仅供离线导出"
+                        else -> "未确认 AVB 摘要，仅供导出"
+                    },
                     style = MiuixTheme.textStyles.subtitle,
-                    fontWeight = FontWeight.SemiBold,
+                    color = if (verified) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.primary,
                 )
-                val avbOk = app.patchedAvb == true
-                StatusBadgeChip(
-                    text = if (avbOk) "AVB 摘要校验通过" else "AVB 摘要未通过，不建议刷入",
-                    accentColor = if (avbOk) ChargeTuneColors.SuccessGreen else ChargeTuneColors.DangerRed,
-                )
-            }
-            app.patchedSha?.takeIf { it.isNotBlank() }?.let { sha ->
-                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "SHA-256 ${sha.take(20)}…",
+                    text = "SHA-256 ${app.patchedSha.orEmpty()}",
                     style = MiuixTheme.textStyles.footnote1,
                     fontFamily = FontFamily.Monospace,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                PillAction(if (payload) "导出待签名载荷" else "导出镜像",
+                    !app.busy, Modifier.fillMaxWidth(), primary = true) { save.launch(app.exportName) }
+                if (app.canWriteSource && verified) {
+                    TextButton(
+                        text = "写入 dtbo_${app.activeSlot}",
+                        onClick = onRequestFlashConfirm,
+                        enabled = !app.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "读回失败会尝试恢复刷入前的备份。通过摘要校验仍有无法启动的风险。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = ChargeTuneColors.WarningAmber,
+                    )
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            if (!app.imported && app.hasSlot && app.backup?.canRestore == true) {
+                TextButton(
+                    text = "还原同版本首次备份",
+                    onClick = onRequestRollbackConfirm,
+                    enabled = !app.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
-
-        val readyToFlash = !app.busy && app.patchedPath != null
-        TextButton(
-            text = if (app.patchedPath != null) {
-                "写入 dtbo_${app.activeSlot}"
-            } else {
-                "生成镜像后才能刷入"
-            },
-            onClick = onRequestFlashConfirm,
-            enabled = readyToFlash,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        TextButton(
-            text = "还原原厂分区",
-            onClick = onRequestRollbackConfirm,
-            enabled = !app.busy && app.rooted,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "写入后会自动读回校验；不一致会尝试回滚。刷入需重启生效。",
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
     }
 }
 

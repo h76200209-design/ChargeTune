@@ -14,11 +14,11 @@ import top.yukonga.miuix.kmp.theme.ThemeController
  * ChargeTune 品牌与状态色板常量。
  */
 object ChargeTuneColors {
-    val BrandOrange = Color(0xFFF97316)
-    val BrandAmber = Color(0xFFF59E0B)
-    val SuccessGreen = Color(0xFF22C55E)
+    val OceanBlue = Color(0xFF2262ED)
+    val IceCyan = Color(0xFF37DCF1)
+    val SuccessGreen = Color(0xFF119D84)
     val WarningAmber = Color(0xFFF59E0B)
-    val DangerRed = Color(0xFFEF4444)
+    val DangerRed = Color(0xFFDF4864)
 }
 
 /**
@@ -38,9 +38,9 @@ fun isAppDarkTheme(colorMode: Int): Boolean = when (colorMode) {
  * - `0`：跟随系统（HyperOS 原生色板）
  * - `1`：经典浅色
  * - `2`：经典深色
- * - `3`：品牌橙莫奈动态配色（跟随系统，默认）
- * - `4`：品牌橙莫奈浅色
- * - `5`：品牌橙莫奈深色
+ * - `3`：海洋蓝动态配色（跟随系统，默认）
+ * - `4`：海洋蓝浅色
+ * - `5`：海洋蓝深色
  *
  * @param colorMode 当前主题模式编号
  * @param enableSquircle 是否启用超椭圆平滑圆角
@@ -56,9 +56,9 @@ fun ChargeTuneTheme(
         when (colorMode) {
             1 -> ThemeController(ColorSchemeMode.Light)
             2 -> ThemeController(ColorSchemeMode.Dark)
-            3 -> ThemeController(ColorSchemeMode.MonetSystem, keyColor = ChargeTuneColors.BrandOrange)
-            4 -> ThemeController(ColorSchemeMode.MonetLight, keyColor = ChargeTuneColors.BrandOrange)
-            5 -> ThemeController(ColorSchemeMode.MonetDark, keyColor = ChargeTuneColors.BrandOrange)
+            3 -> ThemeController(ColorSchemeMode.MonetSystem, keyColor = ChargeTuneColors.OceanBlue)
+            4 -> ThemeController(ColorSchemeMode.MonetLight, keyColor = ChargeTuneColors.OceanBlue)
+            5 -> ThemeController(ColorSchemeMode.MonetDark, keyColor = ChargeTuneColors.OceanBlue)
             else -> ThemeController(ColorSchemeMode.System)
         }
     }

@@ -1,14 +1,15 @@
 package com.chargetune.tuner
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.view.WindowInsetsControllerCompat
@@ -23,12 +24,15 @@ import com.chargetune.tuner.ui.theme.ChargeTuneTheme
  * 并根据用户的色彩模式实时同步状态栏与导航栏前景图标亮度。
  */
 class MainActivity : ComponentActivity() {
+    private val powerRequest = androidx.compose.runtime.mutableIntStateOf(0)
+    private val visible = mutableStateOf(false)
 
     private var currentColorMode: Int = 3
     private var lastEdgeToEdgeKey: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == PowerTileService.ACTION_POWER) powerRequest.intValue++
         updateEdgeToEdge(currentColorMode)
 
         setContent {
@@ -39,6 +43,12 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 app.init()
+            }
+            LaunchedEffect(visible.value) {
+                if (visible.value) app.monitor()
+            }
+            LaunchedEffect(visible.value, app.live != null) {
+                if (visible.value && app.live != null) app.pollModule()
             }
 
             LaunchedEffect(app.colorMode) {
@@ -52,14 +62,26 @@ class MainActivity : ComponentActivity() {
                 colorMode = app.colorMode,
                 enableSquircle = app.enableSquircle,
             ) {
-                AppRoot(app = app)
+                AppRoot(app = app, powerRequest = powerRequest.intValue)
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == PowerTileService.ACTION_POWER) powerRequest.intValue++
+    }
+
     override fun onResume() {
         super.onResume()
+        visible.value = true
         updateEdgeToEdge(currentColorMode)
+    }
+
+    override fun onPause() {
+        visible.value = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -87,9 +109,7 @@ class MainActivity : ComponentActivity() {
                 statusBarStyle = systemBarStyle(colorMode),
                 navigationBarStyle = systemBarStyle(colorMode),
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isNavigationBarContrastEnforced = false
-            }
+            window.isNavigationBarContrastEnforced = false
         }
         enforceSystemBarsAppearance(isDark)
         window.decorView.post {

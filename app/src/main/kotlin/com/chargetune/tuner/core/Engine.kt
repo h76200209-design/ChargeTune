@@ -46,17 +46,13 @@ object Engine {
         val bin = binary(ctx)
         return try {
             val cmd = listOf(bin.absolutePath) + args.toList()
-            val process = ProcessBuilder(cmd)
-                .directory(ctx.cacheDir)
-                .redirectErrorStream(false)
-                .start()
-            val stdout = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val stderr = process.errorStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val code = process.waitFor()
-            when {
-                stdout.isNotBlank() -> stdout
-                stderr.isNotBlank() -> stderr
-                else -> throw IllegalStateException("引擎无输出（退出码 $code）")
+            val result = ProcessIO.run(ProcessBuilder(cmd).directory(ctx.cacheDir), 90,
+                maxBytes = 16 * 1024 * 1024).text()
+            check(result.ok) {
+                result.err.ifBlank { result.out.take(1024) }.ifBlank { "引擎异常退出（${result.code}）" }
+            }
+            return result.out.ifBlank {
+                throw IllegalStateException(result.err.ifBlank { "引擎未返回结果" })
             }
         } catch (e: IllegalStateException) {
             throw e
@@ -76,9 +72,12 @@ object EngineParse {
      */
     fun imageInfo(raw: String): ImageInfo {
         val root = JSONObject(raw.trim())
+        check(root.optBoolean("ok", true)) { root.optString("message", "解析失败") }
         val data = root.getJSONObject("data")
         val entries = data.getJSONArray("entries")
-        val entry = if (entries.length() > 0) entries.getJSONObject(0) else null
+        val entry = (0 until entries.length()).map { entries.getJSONObject(it) }
+            .firstOrNull { (it.optJSONObject("quick_charge")?.length() ?: 0) > 0 }
+            ?: entries.optJSONObject(0)
         val qc = entry?.optJSONObject("quick_charge")
 
         val rows = mutableListOf<ParaRow>()
@@ -107,6 +106,7 @@ object EngineParse {
             chargeFvMv = if (qc != null && qc.has("qc_normal_charge_fv")) qc.optInt("qc_normal_charge_fv") else null,
             paraRows = rows,
             hasAvb = !data.isNull("avb") && data.has("avb"),
+            hasQuickCharge = qc != null && qc.length() > 0,
         )
     }
 

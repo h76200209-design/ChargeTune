@@ -10,10 +10,18 @@ local.properties
 # Generated files
 build/
 captures/
+samples/
+*.img
+*.img.bak
+# Third-party preset generator is supplied separately to source builders.
+/module/lib/Eclipse
 *.apk
 *.aab
 *.apks
 *.log
+__pycache__/
+/ChargeTune-*.exe
+/ChargeTune-*.zip
 
 # Signing keys and local secrets
 *.jks

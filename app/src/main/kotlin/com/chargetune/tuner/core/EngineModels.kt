@@ -19,7 +19,7 @@ data class ParaRow(
  * @property sha256 镜像 SHA-256 摘要
  * @property isDtbo 是否为有效的 DTBO 格式
  * @property payloadSize DTBO 载荷字节数
- * @property entrySize 首个设备树条目字节数
+ * @property entrySize 选中的设备树条目字节数
  * @property nodeCount 解析到的设备树节点数
  * @property thermalDisabled 系统充电温控节点是否已禁用
  * @property maxVbatMv 最大电池电压（mV），若节点未包含则为 `null`
@@ -38,6 +38,7 @@ data class ImageInfo(
     val chargeFvMv: Int?,
     val paraRows: List<ParaRow>,
     val hasAvb: Boolean,
+    val hasQuickCharge: Boolean = false,
 )
 
 /**

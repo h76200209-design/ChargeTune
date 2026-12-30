@@ -1,0 +1,6 @@
+id=chargetune
+name=ChargeTune · 手机调功率与温控
+version=v1.5.0
+versionCode=9
+author=ChargeTune
+description=内置 ChargeTune 应用。刷入后首次开机自动安装或升级，点「操作」可补装并打开。手机实时调功率、下次充电预约、温度自定义档和小米专属定制温控。支持 WebUI 和 Windows 控制。卸载模块会保留应用数据。

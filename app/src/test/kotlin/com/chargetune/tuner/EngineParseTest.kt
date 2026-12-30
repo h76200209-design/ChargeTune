@@ -11,6 +11,20 @@ import org.junit.Test
  * [EngineParse] 解析原生引擎 JSON 输出的单元测试。
  */
 class EngineParseTest {
+    @Test
+    fun `legacy inspection finds a later MCA entry and reports errors`() {
+        val info = EngineParse.imageInfo(
+            """{"data":{"entries":[{"size":12},{"size":88,"quick_charge":{"max_vbat":4400}}]}}""",
+        )
+        assertEquals(88, info.entrySize)
+        assertEquals(4400, info.maxVbatMv)
+        assertTrue(info.hasQuickCharge)
+        val failure = org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            EngineParse.imageInfo("""{"ok":false,"message":"bad FDT"}""")
+        }
+        assertEquals("bad FDT", failure.message)
+    }
+
 
     @Test
     fun `imageInfo parses full inspect payload accurately`() {

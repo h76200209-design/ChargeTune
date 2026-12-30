@@ -25,12 +25,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.chargetune.tuner.core.Thermal
+import com.chargetune.tuner.core.HeatMode
 import com.chargetune.tuner.state.AppState
 import com.chargetune.tuner.ui.components.GlassConfirmDialog
 import com.chargetune.tuner.ui.components.GlassStatusPill
+import com.chargetune.tuner.ui.components.LiquidScene
 import com.chargetune.tuner.ui.components.ThermalEditorSheet
 import com.chargetune.tuner.ui.components.rememberAppBackdrop
 import com.chargetune.tuner.ui.pages.ChargePage
+import com.chargetune.tuner.ui.pages.HomePage
 import com.chargetune.tuner.ui.pages.SettingsPage
 import com.chargetune.tuner.ui.pages.ThermalPage
 import com.chargetune.tuner.ui.theme.isAppDarkTheme
@@ -48,6 +51,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.BatteryNew100Charging
 import top.yukonga.miuix.kmp.icon.symbol.CoolingFan
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.material.EdgeStroke
 import top.yukonga.miuix.kmp.material.EdgeStrokes
@@ -62,20 +66,27 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 private sealed interface ConfirmAction {
     data object FlashDtbo : ConfirmAction
     data object RollbackDtbo : ConfirmAction
-    data class ApplyDangerThermal(val mode: Thermal.Mode) : ConfirmAction
+    data class ApplyEclipseMode(val mode: Thermal.Mode) : ConfirmAction
 }
 
 /**
  * ChargeTune 应用主界面容器。
  *
  * 采用双层 [LayerBackdrop] 架构：
- * - `navBackdrop` 录制 3 个主页面滚动内容，供悬浮底栏（[GlassNavigationBar] / [FloatingNavigationBar]）采样；
+ * - `navBackdrop` 录制主页面滚动内容，供悬浮底栏（[GlassNavigationBar] / [FloatingNavigationBar]）采样；
  * - `overlayBackdrop` 录制主界面（含底栏），供顶层 [GlassConfirmDialog]、[ThermalEditorSheet]、[GlassStatusPill]
  *   以及设置下拉弹层采样，严格隔离避免循环录制。
  */
 @Composable
-fun AppRoot(app: AppState) {
-    val pagerState = rememberPagerState(pageCount = { 3 })
+fun AppRoot(app: AppState, powerRequest: Int = 0) {
+    val pagerState = rememberPagerState(initialPage = if (powerRequest > 0) 1 else 0, pageCount = { 4 })
+    val chargeScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(powerRequest) {
+        if (powerRequest > 0) {
+            pagerState.scrollToPage(1)
+            chargeScroll.requestScrollToItem(0)
+        }
+    }
     val scope = rememberCoroutineScope()
     val isDark = isAppDarkTheme(app.colorMode)
 
@@ -84,26 +95,25 @@ fun AppRoot(app: AppState) {
 
     var pendingConfirm by remember { mutableStateOf<ConfirmAction?>(null) }
 
-    // 切到「温控模块」页且已获得 root 授权时自动读取最新温控状态
-    LaunchedEffect(pagerState.currentPage, app.rooted) {
-        if (pagerState.currentPage == 1 && app.rooted) {
-            app.loadThermal()
-        }
-    }
-
+    // Environment initialization and foreground polling already synchronize
+    // the Xiaomi files. Passing this page during a swipe must not lock controls.
     val navItems = remember {
         listOf(
             GlassNavigationItem(
+                icon = MiuixIcons.Symbol.DigitalStatistics.toImageVector(),
+                label = "概览",
+            ),
+            GlassNavigationItem(
                 icon = MiuixIcons.Symbol.BatteryNew100Charging.toImageVector(),
-                label = "充电调校",
+                label = "调校",
             ),
             GlassNavigationItem(
                 icon = MiuixIcons.Symbol.CoolingFan.toImageVector(),
-                label = "温控模块",
+                label = "温控",
             ),
             GlassNavigationItem(
                 icon = MiuixIcons.Symbol.Settings.toImageVector(),
-                label = "外观与设置",
+                label = "设置",
             ),
         )
     }
@@ -132,7 +142,7 @@ fun AppRoot(app: AppState) {
                             backdrop = navBackdrop,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp),
+                                .padding(horizontal = 16.dp),
                         )
                     } else {
                         val barColor = if (navBackdrop != null) {
@@ -186,31 +196,40 @@ fun AppRoot(app: AppState) {
                         .fillMaxSize()
                         .then(if (navBackdrop != null) Modifier.layerBackdrop(navBackdrop) else Modifier),
                 ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .imePadding(),
-                    ) { page ->
-                        when (page) {
-                            0 -> ChargePage(
-                                app = app,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onRequestFlashConfirm = { pendingConfirm = ConfirmAction.FlashDtbo },
-                                onRequestRollbackConfirm = { pendingConfirm = ConfirmAction.RollbackDtbo },
-                            )
-                            1 -> ThermalPage(
-                                app = app,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onRequestDangerModeConfirm = { mode ->
-                                    pendingConfirm = ConfirmAction.ApplyDangerThermal(mode)
-                                },
-                            )
-                            else -> SettingsPage(
-                                app = app,
-                                bottomInsetPadding = bottomInsetPadding,
-                                overlayBackdrop = overlayBackdrop,
-                            )
+                    LiquidScene(app) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .imePadding(),
+                        ) { page ->
+                            when (page) {
+                                0 -> HomePage(app, bottomInsetPadding, overlayBackdrop) { tab ->
+                                    scope.launch {
+                                        if (tab == 1) chargeScroll.requestScrollToItem(0)
+                                        pagerState.springAnimateToPage(tab)
+                                    }
+                                }
+                                1 -> ChargePage(
+                                    app = app,
+                                    scroll = chargeScroll,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onRequestFlashConfirm = { pendingConfirm = ConfirmAction.FlashDtbo },
+                                    onRequestRollbackConfirm = { pendingConfirm = ConfirmAction.RollbackDtbo },
+                                )
+                                2 -> ThermalPage(
+                                    app = app,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onRequestModeConfirm = { mode ->
+                                        pendingConfirm = ConfirmAction.ApplyEclipseMode(mode)
+                                    },
+                                )
+                                else -> SettingsPage(
+                                    app = app,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    overlayBackdrop = overlayBackdrop,
+                                )
+                            }
                         }
                     }
                 }
@@ -245,7 +264,7 @@ fun AppRoot(app: AppState) {
             when (val action = pendingConfirm) {
                 ConfirmAction.FlashDtbo -> {
                     val avbTip = if (app.patchedAvb == true) {
-                        "AVB 摘要校验已通过。"
+                        "已核对本地 AVB 摘要，无法保证引导程序接受修改。写入错误可能导致无法启动。"
                     } else {
                         "警告：AVB 摘要未通过校验，刷入可能触发校验失败或无法启动！"
                     }
@@ -264,8 +283,8 @@ fun AppRoot(app: AppState) {
                 ConfirmAction.RollbackDtbo -> {
                     GlassConfirmDialog(
                         show = true,
-                        title = "确认还原原厂分区？",
-                        summary = "将从 /data/adb/chargetune 中的原厂基准备份恢复 dtbo_${app.activeSlot}，还原后建议重启设备生效。",
+                        title = "确认还原首次备份？",
+                        summary = "将先备份当前分区，再还原本机同版本 dtbo_${app.activeSlot} 的首次备份。刷写中请勿断电或重启。",
                         confirmText = "确认还原",
                         destructive = true,
                         backdrop = overlayBackdrop,
@@ -274,13 +293,26 @@ fun AppRoot(app: AppState) {
                     )
                 }
 
-                is ConfirmAction.ApplyDangerThermal -> {
+                is ConfirmAction.ApplyEclipseMode -> {
                     GlassConfirmDialog(
                         show = true,
-                        title = "应用「${action.mode.label}」？",
-                        summary = "该模式会删除大部分系统温控限频策略，仅保留传感器内容，高负载下机身发热显著上升，请谨慎确认。",
-                        confirmText = "继续应用",
-                        destructive = true,
+                        title = if (action.mode.id == "official") "恢复官方温控？" else "应用「${action.mode.label}」？",
+                        summary = buildList {
+                            val restoring = action.mode.id == "official"
+                            val custom = app.live?.thermal?.let { it != HeatMode.OFF } == true
+                            if (restoring) {
+                                add("将撤销临时挂载，恢复系统温控。")
+                                if (custom) add("自定义档会按当前温度重新生效。")
+                            } else {
+                                add("将按本机模板生成配置并重载小米温控服务。${action.mode.desc}。")
+                                if (action.mode.warn) add("会移除大部分限频策略，有过热风险，仅本次开机有效。")
+                                else add("系统版本不变时，重启后自动恢复此档。")
+                                if (custom) add("自定义档暂停，恢复官方后自动继续。手动功率目标保留。")
+                            }
+                            if (app.live?.xiaomiSlot != null) add("切换后当前方案中的手动编辑不会保留。")
+                        }.joinToString("\n"),
+                        confirmText = if (action.mode.id == "official") "恢复官方" else "继续应用",
+                        destructive = action.mode.warn,
                         backdrop = overlayBackdrop,
                         onDismiss = { pendingConfirm = null },
                         onConfirm = { app.applyThermal(action.mode.id) },

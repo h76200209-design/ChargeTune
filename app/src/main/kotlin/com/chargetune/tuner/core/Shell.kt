@@ -1,9 +1,7 @@
 package com.chargetune.tuner.core
 
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /**
  * Root Shell 执行工具类。
@@ -13,7 +11,8 @@ import java.util.concurrent.TimeUnit
  */
 object Shell {
 
-    private val SU = arrayOf("/system/bin/su", "su")
+    private val SU = listOf("/system/bin/su", "/system/xbin/su") +
+        System.getenv("PATH").orEmpty().split(':').filter { it.startsWith('/') }.map { "$it/su" }
 
     /** 最近一次请求 root 授权失败的错误信息 */
     @Volatile
@@ -47,7 +46,7 @@ object Shell {
         }
     }
 
-    private fun suCommand(): String? = SU.firstOrNull { File(it).exists() }
+    private fun suCommand(): String? = SU.firstOrNull { File(it).canExecute() }
 
     /**
      * 以 root 权限执行单条 Shell 命令。
@@ -55,46 +54,27 @@ object Shell {
      * @param cmd 要交给 `su -c` 执行的命令字符串
      * @param timeoutSec 超时秒数，默认 120 秒
      */
-    fun exec(cmd: String, timeoutSec: Int = 120): Result {
-        val su = suCommand() ?: return Result(127, "", "未检测到 root：找不到 su")
+    fun exec(cmd: String, timeoutSec: Int = 120, stdin: ByteArray? = null, globalMount: Boolean = false): Result {
+        val su = suCommand() ?: return Result(127, "", "未检测到 root，找不到 su")
         return try {
-            val process = ProcessBuilder(su, "-c", cmd)
-                .redirectErrorStream(false)
-                .start()
-            val outBuf = StringBuilder()
-            val errBuf = StringBuilder()
-
-            val tOut = Thread {
-                process.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    reader.forEachLine { line ->
-                        outBuf.append(line).append('\n')
-                    }
-                }
-            }.apply { start() }
-
-            val tErr = Thread {
-                process.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    reader.forEachLine { line ->
-                        errBuf.append(line).append('\n')
-                    }
-                }
-            }.apply { start() }
-
-            val finished = process.waitFor(timeoutSec.toLong(), TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroy()
-                tOut.join(1000)
-                tErr.join(1000)
-                val out = outBuf.toString()
-                val err = errBuf.toString().ifBlank { "命令超时（${timeoutSec}s）" }
-                return Result(124, out, err)
-            }
-            tOut.join(2000)
-            tErr.join(2000)
-            Result(process.exitValue(), outBuf.toString(), errBuf.toString())
-        } catch (e: Throwable) {
-            Result(126, "", "启动 su 失败: ${e.message}")
+            val args = if (globalMount && supportsMaster(su)) listOf(su, "-M", "-c", cmd)
+                else listOf(su, "-c", cmd)
+            ProcessIO.run(ProcessBuilder(args), timeoutSec, stdin).text()
+        } catch (e: Exception) {
+            Result(126, "", "启动 su 失败，${e.message}")
         }
+    }
+
+    // Request the root manager's global mount mode only for a confirmed Xiaomi switch.
+    // Never retry a mutation after an ambiguous response.
+    private fun supportsMaster(su: String): Boolean = runCatching {
+        val help = ProcessIO.run(ProcessBuilder(su, "--help"), 4).text()
+        Regex("""(?:^|\s)-M[,\s]+--mount-master\b""").containsMatchIn(help.out + "\n" + help.err)
+    }.getOrDefault(false)
+
+    internal fun quote(path: String): String {
+        require('\u0000' !in path)
+        return "'" + path.replace("'", "'\\''") + "'"
     }
 
     /**
@@ -115,54 +95,30 @@ object Shell {
      */
     fun isRooted(): Boolean {
         if (suCommand() == null) return false
-        return exec("id -u", 60).out.trim() == "0"
+        return exec("id -u", 60).let { it.ok && it.out.trim() == "0" }
     }
 
     /**
      * 检查目标路径（文件或块设备节点）是否存在。
      */
     fun exists(path: String): Boolean =
-        exec("[ -e '$path' ] && echo 1").out.trim() == "1"
+        exec("[ -e ${quote(path)} ] && echo 1").let { it.ok && it.out.trim() == "1" }
 
-    /**
-     * 获取目标文件字节大小。
-     */
     fun fileSize(path: String): Long? =
-        exec("stat -c %s '$path' 2>/dev/null").out.trim().toLongOrNull()
+        exec("stat -c %s ${quote(path)} 2>/dev/null").takeIf { it.ok }?.out?.trim()?.toLongOrNull()
 
-    /**
-     * 通过 root 权限读取指定路径的完整二进制内容。
-     */
-    fun readFileBytes(path: String): ByteArray {
-        val su = suCommand() ?: throw IllegalStateException("未检测到 root：找不到 su")
-        val process = ProcessBuilder(su, "-c", "cat '$path'").start()
-        val bytes = process.inputStream.use { input ->
-            val buf = ByteArrayOutputStream(maxOf(input.available(), 8192))
-            input.copyTo(buf)
-            buf.toByteArray()
+    fun readFileBytes(path: String, maxBytes: Int = DeviceTree.MAX_BYTES): ByteArray {
+        val su = suCommand() ?: error("未检测到 root，找不到 su")
+        val result = ProcessIO.run(ProcessBuilder(su, "-c", "cat ${quote(path)}"), 90, maxBytes = maxBytes)
+        check(result.code == 0 && result.bytes.isNotEmpty()) {
+            "读取 $path 失败（退出码 ${result.code}）${result.err}"
         }
-        val code = process.waitFor()
-        if (code != 0 || bytes.isEmpty()) {
-            throw IllegalStateException("读取 $path 失败（退出码 $code）")
-        }
-        return bytes
+        return result.bytes
     }
 
-    /**
-     * 通过 root 权限将二进制字节流写入目标路径。
-     */
     fun writeFileBytes(path: String, bytes: ByteArray) {
-        val su = suCommand() ?: throw IllegalStateException("未检测到 root：找不到 su")
-        val process = ProcessBuilder(su, "-c", "cat > '$path'").start()
-        process.outputStream.use { out ->
-            out.write(bytes)
-        }
-        val err = process.errorStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val code = process.waitFor()
-        if (code != 0) {
-            val detail = err.ifBlank { "退出码 $code" }
-            throw IllegalStateException("写入 $path 失败: $detail")
-        }
+        require(bytes.isNotEmpty())
+        exec("umask 077; cat > ${quote(path)}", 90, stdin = bytes).require()
     }
 
     /**

@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -41,8 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chargetune.tuner.ui.theme.ChargeTuneColors
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -85,24 +85,20 @@ fun rememberAppBackdrop(enableGlass: Boolean): LayerBackdrop? {
 }
 
 /**
- * 统一的 Miuix 分组圆角卡片容器，内置标准水平留白。
+ * 卡片透出背景色。浮栏与弹窗各自采样下一层，避免循环录制。
  */
 @Composable
 fun SectionCard(
     modifier: Modifier = Modifier,
     insideMargin: PaddingValues = PaddingValues(16.dp),
-    color: Color = MiuixTheme.colorScheme.surfaceContainer,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        colors = CardDefaults.defaultColors(
-            color = color,
-            contentColor = MiuixTheme.colorScheme.onSurfaceContainer,
-        ),
-        insideMargin = insideMargin,
+            .padding(horizontal = 16.dp)
+            .liquidSurface()
+            .padding(insideMargin),
         content = content,
     )
 }
@@ -118,7 +114,13 @@ fun StatusBadgeChip(
     filled: Boolean = false,
 ) {
     val bgColor = if (filled) accentColor else accentColor.copy(alpha = 0.14f)
-    val textColor = if (filled) Color.White else accentColor
+    val luminance = accentColor.luminance()
+    val textColor = when {
+        filled -> if (luminance > .26f) Color(0xFF102851) else Color.White
+        LocalOceanDark.current && luminance < .40f -> lerp(accentColor, Color.White, .49f)
+        !LocalOceanDark.current && luminance > .18f -> lerp(accentColor, Color.Black, .28f)
+        else -> accentColor
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
