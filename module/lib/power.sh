@@ -16,12 +16,35 @@ sample() {
     return 0
 }
 
-# Match the entire live 15 x 10 table against the independently checked P11/P12X
-# samples. A model string, a readable sysfs node or the base overlay alone is
-# insufficient. Never write other votes, wired_chg_curr or wired_thermal_remove.
+# Table rows are ten big-endian u32 currents. The fifth column is the
+# wired fast-charge column. Read bytes, not the reported sysfs file size.
+# Derive an identity only for our rollback record; no firmware allowlist.
+mca_table() {
+    local bytes n=0 last=30001 steps= key=1 ma
+    bytes=$(od -An -tu1 -v -N 1281 "$1" 2>/dev/null) || return 1
+    case "$bytes" in ''|*[!0-9[:space:]]*) return 2 ;; esac
+    set -- $bytes
+    [ "$#" -ge 40 ] && [ "$#" -le 1280 ] && [ $(( $# % 40 )) -eq 0 ] || return 2
+    while [ "$#" -gt 0 ]; do
+        shift 16
+        [ "$1" = 0 ] && [ "$2" = 0 ] || return 2
+        ma=$(( $3 * 256 + $4 ))
+        [ "$ma" -ge 1 ] && [ "$ma" -le 30000 ] && [ "$ma" -le "$last" ] || return 2
+        steps="${steps:+$steps }$ma"
+        key=$key$((100000 + ma))
+        last=$ma
+        n=$((n+1))
+        shift 24
+    done
+    [ -z "$mca_id" ] || [ "$mca_id" = "$key" ] || return 3
+    mca_levels=$steps mca_count=$n mca_id=$key
+    return 0
+}
+
 mca_detect() {
-    local product node= hash alias loc
-    family=none mca_id= mca_levels= mca_reason=unsupported
+    local product alias loc file seen= rc
+    family=none mca_id= mca_levels= mca_count=0 mca_reason=unsupported mca_table_source=none
+    # Names are for presentation only. The same interface exists on other boards.
     case "$device" in
         annibale|warsaw)
             product=$(getprop ro.product.model 2>/dev/null)
@@ -30,47 +53,66 @@ mca_detect() {
                 warsaw/M332BF|warsaw/"REDMI K90 Ultra"|warsaw/"Redmi K90 Ultra"|warsaw/"REDMI K90 至尊版") family=k90ultra ;;
             esac ;;
     esac
-    [ "$family" != none ] || return 0
-    mca_reason=table
     alias=$SYS/devices/platform/soc/soc:mca_charger_thermal
-    if [ ! -e "$MCA/wired_ctrl_limit" ] && [ -e "$alias/wired_ctrl_limit" ]; then MCA=$alias; fi
-    # Some builds publish the active OF node only via the platform device.
-    # Prefer the driver's own linked property. Never skip a conflicting table.
-    for loc in "$MCA/of_node" "$alias/of_node" "$SYS/firmware/devicetree/base/soc/mca_charger_thermal" \
-        "$SYS/firmware/devicetree/base/soc@0/mca_charger_thermal"; do
-        [ -e "$loc/wired_thermal" ] || continue
-        if [ -n "$node" ]; then
-            [ "$(sha256sum "$loc/wired_thermal" 2>/dev/null | cut -d ' ' -f 1)" = "$hash" ] || return 0
-        else
-            node=$loc
-            [ -r "$node/wired_thermal" ] && [ "$(stat -c %s "$node/wired_thermal" 2>/dev/null)" = 600 ] || return 0
-            hash=$(sha256sum "$node/wired_thermal" 2>/dev/null) || return 0
-            hash=${hash%% *}
-        fi
+    for loc in "$MCA" "$alias" "$SYS"/devices/platform/*/*mca_charger_thermal*; do
+        [ -e "$loc/wired_ctrl_limit" ] && [ -e "$loc/wired_thermal_remove" ] || continue
+        MCA=$loc
+        break
     done
-    [ -n "$node" ] || return 0
-    case "$family/$hash" in
-        k90/f9a85c432d3a5cc6b20748311fe17decb44744ddc23cf25db77e7baa6c84f68e)
-            mca_id=11
-            mca_levels='13500 11000 9000 8000 7000 6000 5000 4000 3500 3000 2500 2000 1500 1000 500' ;;
-        k90ultra/d2e4e6853f67784e5025f32ce15a16a62cd1d0a1f5079952ad26ad03367935a5)
-            mca_id=12
-            mca_levels='15000 12000 9000 8000 7000 6000 5000 4000 3500 3000 2400 2000 1500 1200 1000' ;;
-        *) return 0 ;;
-    esac
+    [ -e "$MCA/wired_ctrl_limit" ] || return 0
+    mca_reason=table
+    for loc in "$MCA/of_node" "$alias/of_node" \
+        "$SYS"/firmware/devicetree/base/*/mca_charger_thermal \
+        "$SYS"/firmware/devicetree/base/*/mca_charger_thermal@* \
+        "$PROC"/device-tree/*/mca_charger_thermal "$PROC"/device-tree/*/mca_charger_thermal@* \
+        "$SYS"/firmware/devicetree/base/mca_charger_thermal; do
+        file=$loc/wired_thermal
+        [ -r "$file" ] || continue
+        # The procfs device-tree link often points at precisely the same property.
+        if [ -n "$seen" ] && [ "$file" -ef "$seen" ] 2>/dev/null; then continue; fi
+        mca_table "$file"
+        rc=$?
+        case "$rc" in
+            0) seen=$file ;;
+            1) mca_reason=unreadable; continue ;;
+            2) mca_id= mca_count=0 mca_reason=format; return 0 ;;
+            *) mca_id= mca_count=0 mca_reason=ambiguous; return 0 ;;
+        esac
+        case "$loc" in
+            */of_node) mca_table_source=driver ;;
+            "$PROC"/*) mca_table_source=proc ;;
+            *) mca_table_source=tree ;;
+        esac
+    done
+    [ -n "$mca_id" ] || return 0
+    if [ "${mca_levels%% *}" = "${mca_levels##* }" ]; then
+        mca_id= mca_reason=flat
+        return 0
+    fi
     mca_reason=control
 }
 
 mca_fields() {
     local ma= lev= rows=
-    if [ "$family" != none ]; then
-        if field "$MCA/wired_chg_curr" && uint "$value" 0 30000000; then
-            ma=$((value / 1000))
-        fi
+    if [ "$family" != none ] || [ "$driver" = mca ] || [ "$driver" = sic ] || [ "$mca_reason" != unsupported ]; then
+        if field "$MCA/wired_chg_curr" && uint "$value" 0 30000000; then ma=$((value / 1000)); fi
         if field "$MCA/wired_ctrl_limit" && uint "$value" 0 255; then lev=$value; fi
     fi
     if [ "$driver" = mca ]; then rows=$(printf '%s' "$mca_levels" | tr ' ' ','); fi
-    printf '%s\n' "family=$family" "mca_ma=$ma" "mca_level=$lev" "mca_reason=$mca_reason" "mca_steps=$rows"
+    printf '%s\n' "family=$family" "mca_ma=$ma" "mca_level=$lev" "mca_reason=$mca_reason" \
+        "mca_steps=$rows" "mca_source=$mca_table_source" "instant=1"
+}
+
+# A separate current ceiling is available on some MCA builds without usable
+# steps. Never change thermal_remove or the second owner's vote. The readable
+# combined limit is the largest value we may request or restore.
+sic_read() {
+    case "$mca_reason" in table|unreadable|flat|control|none) ;; *) return 1 ;; esac
+    writable "$MCA/wired_chg_curr" && field "$MCA/wired_thermal_remove" && [ "$value" = 0 ] &&
+        field "$MCA/wired_ctrl_limit" && uint "$value" 0 32 &&
+        { [ "$mca_count" -eq 0 ] || [ "$value" -le "$mca_count" ]; } &&
+        field "$MCA/wired_chg_curr" && uint "$value" 500000 30000000 && [ $((value % 1000)) = 0 ] || return 1
+    actual=$value,1
 }
 
 # One-based wired_ctrl_limit. Zero belongs to the system and is only restored
@@ -88,15 +130,14 @@ mca_select() {
     local item n=0
     for item in $mca_levels; do
         n=$((n+1))
-        if [ "$item" -le "$1" ]; then selected_level=$n; return 0; fi
+        if [ "$item" -le "$1" ] && [ "$n" -ge "${original%,*}" ]; then selected_level=$n; return 0; fi
     done
     return 1
 }
 mca_read() {
     [ -n "$mca_id" ] && writable "$MCA/wired_ctrl_limit" &&
         field "$MCA/wired_thermal_remove" && [ "$value" = 0 ] &&
-        field "$MCA/wired_chg_curr" && uint "$value" 0 30000000 &&
-        field "$MCA/wired_ctrl_limit" && uint "$value" 0 15 || return 1
+        field "$MCA/wired_ctrl_limit" && uint "$value" 0 "$mca_count" || return 1
     actual=$value,$mca_id
     mca_reason=none
 }
@@ -113,7 +154,9 @@ valid_control() {
         qti)
             [ $# -eq 2 ] && uint "$2" 0 1 && uint "$1" "$2" 30000000 ;;
         mca)
-            [ $# -eq 2 ] && [ -n "$mca_id" ] && [ "$2" = "$mca_id" ] && uint "$1" 0 15 ;;
+            [ $# -eq 2 ] && [ -n "$mca_id" ] && [ "$2" = "$mca_id" ] && uint "$1" 0 "$mca_count" ;;
+        sic)
+            [ $# -eq 2 ] && [ "$2" = 1 ] && uint "$1" 500000 30000000 && [ $(( $1 % 1000 )) = 0 ] ;;
         *) return 1 ;;
     esac
 }
@@ -134,6 +177,7 @@ read_driver() {
             field "$EN" || return 1
             v=$v,$value ;;
         mca) mca_read; return $? ;;
+        sic) sic_read; return $? ;;
         *) return 1 ;;
     esac
     valid_control "$kind" "$v" || return 1
@@ -148,6 +192,7 @@ valid_saved_target() {
         qti)
             [ "${goal#*,}" = 1 ] && uint "${goal%,*}" 1000 3000000 &&
                 { [ "${old#*,}" = 0 ] || [ "${goal%,*}" -le "${old%,*}" ]; } ;;
+        sic) [ "${goal%,*}" -le "${old%,*}" ] ;;
         mca)
             [ "${goal%,*}" -gt 0 ] && [ "${goal%,*}" -ge "${old%,*}" ] ;;
         oplus)
@@ -159,12 +204,23 @@ valid_saved_target() {
 
 load_power() {
     driver=none actual=- original=- expected=- base=- saved=0 conflict=0
-    if writable "$SLOW" && read_driver oplus; then
-        driver=oplus
-    elif writable "$CUR" && writable "$EN" && read_driver qti; then
+    # Keep using the same driver until its owned snapshot is released.
+    local prior= ignored=
+    if [ -f "$RUN/power" ]; then IFS=' ' read -r prior ignored < "$RUN/power"; fi
+    if [ "$prior" = sic ] && read_driver sic; then
+        driver=sic
+    elif [ "$prior" = qti ] && writable "$CUR" && writable "$EN" && read_driver qti; then
         driver=qti
+    elif [ "$prior" = mca ] && read_driver mca; then
+        driver=mca
+    elif writable "$SLOW" && read_driver oplus; then
+        driver=oplus
     elif read_driver mca; then
         driver=mca
+    elif writable "$CUR" && writable "$EN" && read_driver qti; then
+        driver=qti
+    elif read_driver sic; then
+        driver=sic
     fi
     original=$actual
     expected=$actual
@@ -182,25 +238,36 @@ load_power() {
             conflict=1
         fi
     fi
-    max_ma=0 max_w=0 min_ma=1 min_w=1
+    max_ma=0 max_w=0 min_ma=1 min_w=1 ceiling_w=
     if [ "$driver" = qti ]; then
         max_ma=3000
         if [ "${original#*,}" = 1 ] && [ "${original%,*}" -lt 3000000 ]; then
             max_ma=$(( ${original%,*} / 1000 ))
         fi
+    elif [ "$driver" = sic ]; then
+        max_ma=$(( ${original%,*} / 1000 ))
+        min_ma=500
     elif [ "$driver" = mca ]; then
         # A more restrictive system setting is the maximum available to users.
         mca_row "${original%,*}" || mca_row 1
         max_ma=$row_ma
         min_ma=${mca_levels##* }
+    fi
+    if [ "$driver" = mca ] || [ "$driver" = sic ]; then
         if [ -n "$uv" ]; then
             min_w=$(( (min_ma * (uv / 1000) + (min_ma * (uv % 1000) + 999) / 1000 + 999999) / 1000000 ))
         fi
     fi
-    if [ "$driver" = qti ] || [ "$driver" = mca ]; then
+    if [ "$driver" = qti ] || [ "$driver" = mca ] || [ "$driver" = sic ]; then
         # Android mksh can use signed 32-bit arithmetic. Split microvolts
         # into millivolts and a remainder before multiplying by milliamps.
         [ -z "$uv" ] || max_w=$(( (max_ma * (uv / 1000) + max_ma * (uv % 1000) / 1000) / 1000000 ))
+        # An MCA watt request is an upper bound, separate from the original
+        # current ceiling. Preserve that ceiling even on the direct SIC path.
+        ceiling_w=$max_w
+        if [ -n "$uv" ] && { [ "$driver" = mca ] || [ "$driver" = sic ]; }; then
+            max_w=70
+        fi
         [ "$max_w" -le 120 ] || max_w=120
         [ "$max_w" -ge "$min_w" ] || max_w=0
     elif [ "$driver" = oplus ]; then
@@ -216,7 +283,7 @@ power_fields() {
         if [ "$base" != - ]; then
             bp=${base%%,*}; rest=${base#*,}; bw=${rest%,*}
         fi
-    elif [ "$driver" = qti ]; then
+    elif [ "$driver" = qti ] || [ "$driver" = sic ]; then
         m=$(( ${actual%,*} / 1000 )); enabled=${actual#*,}
         [ "$base" = - ] || bm=$(( ${base%,*} / 1000 ))
     elif [ "$driver" = mca ]; then
@@ -235,7 +302,7 @@ power_fields() {
         fi
     fi
     printf '%s\n' "driver=$driver" "enabled=$enabled" "watts=$w" "percent=$p" "ma=$m" \
-        "max_ma=$max_ma" "max_w=$max_w" "manual=$manual" "base_ma=$bm" "base_w=$bw" "base_pct=$bp" \
+        "max_ma=$max_ma" "max_w=$max_w" "ceiling_w=$ceiling_w" "manual=$manual" "base_ma=$bm" "base_w=$bw" "base_pct=$bp" \
         "saved=$saved" "conflict=$conflict" "min_ma=$min_ma" "min_w=$min_w"
 }
 
@@ -252,12 +319,11 @@ make_target() {
         *) return 0 ;;
     esac
     case "$driver" in
-        qti)
+        qti|sic)
             ma=${target%,*}
             if [ "${target#*,}" = 0 ] || [ "$ma" -gt "$mlim" ]; then target=$mlim,1; fi ;;
         mca)
-            # Both boards have 1500 mA at row 13. Row 15 is the lowest row.
-            if [ "$stage" = warm ]; then ma=13; else ma=15; fi
+            if [ "$stage" = warm ] && mca_select 1500; then ma=$selected_level; else ma=$mca_count; fi
             if [ "${target%,*}" -lt "$ma" ]; then target=$ma,$mca_id; fi ;;
         oplus)
             rest=${target#*,}
@@ -287,6 +353,9 @@ write_driver() {
     elif [ "$driver" = mca ]; then
         mca_read && [ "$actual" = "$prev" ] || return 1
         write_node "$MCA/wired_ctrl_limit" "${next%,*}" || return 1
+    elif [ "$driver" = sic ]; then
+        sic_read && [ "$actual" = "$prev" ] || return 1
+        write_node "$MCA/wired_chg_curr" "${next%,*}" || return 1
     else
         if [ "${next#*,}" = 0 ] && [ "${prev#*,}" = 1 ]; then write_node "$EN" 0 || return 1; fi
         if [ "${next%,*}" != "${prev%,*}" ]; then write_node "$CUR" "${next%,*}" || return 1; fi
@@ -381,6 +450,7 @@ plan_power() {
                     while [ $((milliamps * (uv / 1000) + (milliamps * (uv % 1000) + 999) / 1000)) -gt "$budget" ]; do
                         milliamps=$((milliamps - 1))
                     done
+                    [ "$milliamps" -le "$max_ma" ] || milliamps=$max_ma
                 else
                     uint "$2" "$min_ma" "$max_ma" || { error=range; return 1; }
                     milliamps=$2
@@ -431,8 +501,9 @@ read_queue() {
         IFS=' ' read -r d p kind amount pct key extra < "$DATA/next_charge" || return 0
         [ "$d" = "$device" ] && [ -z "$extra" ] && queue_identity && [ "$identity" = "$key" ] || return 0
         case "$p/$kind" in
-            qti/watts|mca/watts) uint "$amount" 1 120 && [ "$pct" = - ] || return 0 ;;
-            qti/current|mca/current) uint "$amount" 1 15000 && [ "$pct" = - ] || return 0 ;;
+            mca/watts|sic/watts) uint "$amount" 1 70 && [ "$pct" = - ] || return 0 ;;
+            qti/watts) uint "$amount" 1 120 && [ "$pct" = - ] || return 0 ;;
+            qti/current|mca/current|sic/current) uint "$amount" 1 30000 && [ "$pct" = - ] || return 0 ;;
             oplus/watts) uint "$amount" 1 120 && uint "$pct" 1 100 || return 0 ;;
             *) return 0 ;;
         esac

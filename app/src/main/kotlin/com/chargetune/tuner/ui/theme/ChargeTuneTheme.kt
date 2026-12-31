@@ -26,21 +26,23 @@ object ChargeTuneColors {
  */
 @Composable
 fun isAppDarkTheme(colorMode: Int): Boolean = when (colorMode) {
-    1, 4 -> false
-    2, 5 -> true
+    1, 4, 7 -> false
+    2, 5, 8 -> true
     else -> isSystemInDarkTheme()
 }
 
 /**
  * 基于 Miuix [ThemeController] 的 ChargeTune 全局主题容器。
  *
- * 支持 6 种主题模式：
+ * 支持 9 种主题模式：
  * - `0`：跟随系统（HyperOS 原生色板）
  * - `1`：经典浅色
  * - `2`：经典深色
- * - `3`：海洋蓝动态配色（跟随系统，默认）
+ * - `3`：海洋蓝动态配色（跟随系统）
  * - `4`：海洋蓝浅色
  * - `5`：海洋蓝深色
+ *
+ * - 6 至 8 为冰川青，依次为自动（默认）、浅色、深色
  *
  * @param colorMode 当前主题模式编号
  * @param enableSquircle 是否启用超椭圆平滑圆角
@@ -48,7 +50,7 @@ fun isAppDarkTheme(colorMode: Int): Boolean = when (colorMode) {
  */
 @Composable
 fun ChargeTuneTheme(
-    colorMode: Int = 3,
+    colorMode: Int = 6,
     enableSquircle: Boolean = true,
     content: @Composable () -> Unit,
 ) {
@@ -59,6 +61,9 @@ fun ChargeTuneTheme(
             3 -> ThemeController(ColorSchemeMode.MonetSystem, keyColor = ChargeTuneColors.OceanBlue)
             4 -> ThemeController(ColorSchemeMode.MonetLight, keyColor = ChargeTuneColors.OceanBlue)
             5 -> ThemeController(ColorSchemeMode.MonetDark, keyColor = ChargeTuneColors.OceanBlue)
+            6 -> ThemeController(ColorSchemeMode.MonetSystem, keyColor = Color(0xFF007F7B))
+            7 -> ThemeController(ColorSchemeMode.MonetLight, keyColor = Color(0xFF007F7B))
+            8 -> ThemeController(ColorSchemeMode.MonetDark, keyColor = Color(0xFF007F7B))
             else -> ThemeController(ColorSchemeMode.System)
         }
     }

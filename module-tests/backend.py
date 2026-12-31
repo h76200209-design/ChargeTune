@@ -191,7 +191,7 @@ class Backend(unittest.TestCase):
         self.call("watts 15", error="unsupported")
         self.check(cur, 10500000)
         text(product, "2510DPC44G")
-        self.call(family="none", mca_ma="", mca_level="")
+        self.call(family="none", driver="none", mca_ma=10500, mca_level=0)
         text(device, "warsaw")
         text(product, "M332BF")
         self.call(family="k90ultra", mca_ma=10500, mca_level=0)
@@ -220,7 +220,7 @@ class Backend(unittest.TestCase):
 
     def test_p11_mca_manual_derate_and_restore(self):
         self.mca_fixture()
-        self.call(driver="mca", family="k90", min_ma=500, max_ma=13500, max_w=54, min_w=2, enabled=0)
+        self.call(driver="mca", family="k90", min_ma=500, max_ma=13500, max_w=70, ceiling_w=54, min_w=2, enabled=0)
         self.call("watts 30", ma=7000, mca_level=5, mca_ma=10000, base_ma=7000, base_w=30, enabled=1)
         self.call("current 499", error="range", ma=7000)
         self.call("thermal custom 39 43 80 55")
@@ -235,8 +235,8 @@ class Backend(unittest.TestCase):
     def test_p12x_mca_respects_existing_limit_and_guard(self):
         self.mca_fixture(True)
         text(self.lim, 4)
-        self.call(driver="mca", family="k90ultra", min_ma=1000, max_ma=8000, max_w=32, ma=8000)
-        self.call("watts 33", error="range", saved=0)
+        self.call(driver="mca", family="k90ultra", min_ma=1000, max_ma=8000, max_w=70, ceiling_w=32, ma=8000)
+        self.call("watts 71", error="range", saved=0)
         self.call("watts 3", error="range", saved=0)
         self.call("current 2500", base_ma=2400, ma=2400, mca_level=11)
         self.call("restore", ma=8000, saved=0, mca_level=4)
@@ -250,9 +250,9 @@ class Backend(unittest.TestCase):
 
     def test_mca_rejects_unverified_table_and_driver(self):
         self.mca_fixture(True)
-        for raw in [b"", wired_table(False), wired_table(True)[:-1]+b"\0"]:
+        for raw in [b"", wired_table(True)[:-1], wired_table(True)[:16] + b"\xff" * 4 + wired_table(True)[20:]]:
             self.wired.write_bytes(raw)
-            self.call("watts 25", error="unsupported", driver="none", mca_reason="table")
+            self.call("watts 25", error="unsupported", driver="none", mca_reason="format")
         self.wired.write_bytes(wired_table(True))
         text(self.mca / "wired_thermal_remove", 1)
         self.call("watts 25", error="unsupported", driver="none", mca_reason="control")
@@ -262,8 +262,125 @@ class Backend(unittest.TestCase):
         self.call(driver="none", mca_level=18)
         text(self.lim, 0)
         text(self.home / "ro.product.model", "M786BC")
-        self.call(driver="none", family="none")
+        self.call(driver="mca", family="none")
         self.check(self.lim, 0)
+
+    def test_k90_live_other_table_proc_and_nonzero_restore(self):
+        self.mca_fixture()
+        text(self.lim, 2)
+        text(self.mca / "wired_chg_curr", 10500000)
+        rows = [14500,10500,8900,7200,6000,3000,1500,750,500]
+        table = self.home / "mock-proc/device-tree/soc@500/mca_charger_thermal/wired_thermal"
+        table.parent.mkdir(parents=True)
+        self.wired.unlink()
+        table.write_bytes(b"".join(struct.pack(">10I", *([v]*10)) for v in rows))
+        self.call(driver="mca", family="k90", mca_ma=10500, mca_level=2, mca_source="proc",
+                  mca_steps=",".join(map(str,rows)), max_w=70, ceiling_w=42, instant=1)
+        self.call("now mca watts 30", ma=7200, mca_level=4, base_w=30, manual=1)
+        self.call("now mca watts 71", error="range")
+        self.check(self.lim,4)
+        self.call("restore", mca_level=2, saved=0)
+        self.check(self.mca / "wired_chg_curr", 10500000)
+
+    def test_mca_unlisted_generic_and_dynamic_thermal(self):
+        self.mca_fixture()
+        text(self.home / "ro.product.device","other_board")
+        text(self.home / "ro.product.model","other_model")
+        table = self.sys / "firmware/devicetree/base/platformXYZ/mca_charger_thermal@1/wired_thermal"
+        table.parent.mkdir(parents=True)
+        self.wired.unlink()
+        rows = [20000, 18000, 14500, 10000, 10000, 6500, 5000, 3300, 1300, 800]
+        table.write_bytes(b"".join(struct.pack(">10I", *([v]*10)) for v in rows))
+        self.call("now mca watts 30", driver="mca", family="none", ma=6500, mca_level=6)
+        self.call("thermal custom 39 43 80 55")
+        self.tick(396, stage="warm", ma=1300, mca_level=9)
+        self.tick(452, stage="hot", ma=800, mca_level=10)
+        self.call("thermal off", ma=6500, manual=1)
+        table.write_bytes(wired_table(False))
+        self.call("now mca watts 20", error="conflict")
+        self.check(self.lim,6)
+
+    def test_sic_missing_or_flat_table_ceiling_and_restore(self):
+        self.mca_fixture()
+        text(self.lim,2)
+        sic=self.mca / "wired_chg_curr"
+        text(sic,10500000)
+        self.wired.unlink()
+        self.call(driver="sic", mca_level=2, ma=10500, max_w=70, ceiling_w=42, min_w=2)
+        self.call("now sic watts 30", ma=7500, base_w=30, manual=1)
+        self.check(sic,7500000)
+        self.call("now sic current 10501", error="range")
+        self.call("now sic current 5000", ma=5000)
+        self.call("restore", ma=10500, manual=0)
+        self.check(sic,10500000)
+        self.wired.write_bytes(struct.pack(">10I", *([17600]*10))*15)
+        self.call("now sic watts 12", driver="sic", ma=3000, mca_reason="flat")
+        text(sic,2100000)
+        self.call("restore", error="conflict")
+        self.check(sic,2100000)
+        self.check(self.lim,2)
+        self.check(self.mca / "wired_thermal_remove",0)
+
+    def test_mca_seventy_watts_respects_initial_level_and_thermal_overlay(self):
+        self.mca_fixture()
+        text(self.lim,2)
+        self.call("now mca watts 15", ma=3500, mca_level=9)
+        self.call("now mca watts 70", max_w=70, ceiling_w=44, base_w=70, ma=11000, mca_level=2)
+        self.call("now mca watts 71", error="range", ma=11000, base_w=70)
+        self.call("thermal custom 39 43 80 55")
+        self.tick(440, ma=500, base_w=70, mca_level=15)
+        self.tick(320, ma=11000, base_w=70, mca_level=2)
+        self.call("thermal off")
+        self.call("restore", mca_level=2, manual=0)
+        self.check(self.mca / "wired_thermal_remove", 0)
+        text(self.lim,0)
+        self.call("now mca watts 70", ma=13500, mca_level=1, ceiling_w=54)
+        self.call("restore", mca_level=0)
+
+    def test_mca_seventy_watts_high_table_recalculates_when_plugged(self):
+        self.mca_fixture()
+        rows = [20000,17500,15000,10000,8000,1500,500]
+        self.wired.write_bytes(b"".join(struct.pack(">10I", *([v]*10)) for v in rows))
+        self.call("now mca watts 70", base_w=70, ma=17500, max_w=70, ceiling_w=80, mca_level=2)
+        self.call("restore", mca_level=0)
+        text(self.bat / "status","Discharging")
+        self.call("queue watts 70", queue="pending", queue_amount=70)
+        self.call("queue watts 71", error="range", queue_amount=70)
+        self.check(self.lim,0)
+        text(self.bat / "voltage_now",4200000)
+        text(self.bat / "status","Charging")
+        self.tick(320, queue="idle", ma=15000, base_w=70, mca_level=3)
+        self.call("restore", mca_level=0)
+        text(self.bat / "voltage_now",0)
+        self.call("now mca watts 70", error="voltage", max_w=0)
+
+    def test_sic_seventy_watts_never_exceeds_initial_microamps(self):
+        self.mca_fixture()
+        self.wired.unlink()
+        node = self.mca / "wired_chg_curr"
+        text(node,10500000)
+        self.call("now sic watts 15", ma=3750)
+        self.call("now sic watts 70", base_w=70, ma=10500, max_w=70, ceiling_w=42)
+        self.check(node,10500000)
+        self.call("now sic watts 71", error="range")
+        self.call("now sic current 10501", error="range")
+        self.call("restore", saved=0)
+        text(node,20000000)
+        self.call("now sic watts 70", ma=17500, base_w=70)
+        self.check(node,17500000)
+        text(self.bat / "voltage_now",4140999)
+        self.call("now sic watts 70", ma=70000000000 // 4140999)
+        self.call("restore", ma=20000)
+        self.check(node,20000000)
+
+    def test_instant_unplug_or_driver_change_never_queues(self):
+        self.mca_fixture()
+        self.call("now qti watts 8", error="changed")
+        self.call("now mca restore", error="invalid")
+        text(self.bat/"status","Discharging")
+        self.call("now mca watts 8", error="changed")
+        self.call("status", queue="idle", saved=0)
+        self.check(self.lim,0)
 
     def test_mca_platform_alias_and_conflicting_device_tree_views(self):
         self.mca_fixture()
@@ -294,6 +411,7 @@ class Backend(unittest.TestCase):
         self.call("restore", error="conflict", conflict=1)
         self.check(self.lim,12)
         self.call("forget")
+        self.lim.unlink()
         self.qti(1400000, 1)
         text(self.home / "state/run/power", "qti 1400000,1 1400000,1 8000000,1")
         self.call("restore", error="conflict", conflict=1)

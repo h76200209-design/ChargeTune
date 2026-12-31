@@ -15,6 +15,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.cos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -37,83 +44,80 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.BatteryNew100Charging
-import top.yukonga.miuix.kmp.icon.symbol.CoolingFan
 import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.symbol.toImageVector
 
 @Composable
-internal fun HomePage(app: AppState, bottom: Dp, backdrop: Backdrop?, onTab: (Int) -> Unit) {
-    var manage by rememberSaveable { mutableStateOf(false) }
+internal fun HomePage(app: AppState, bottom: Dp, backdrop: Backdrop?, scroll: androidx.compose.foundation.lazy.LazyListState,
+                      manage: Boolean, powerRequest: Int, select: (Boolean) -> Unit) {
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
         it?.let(app::exportSession)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(app::readBaa)
     }
+    var edit by remember(manage, powerRequest) { mutableStateOf(false) }
     LazyColumn(
+        state = scroll,
         modifier = Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding(),
-        contentPadding = PaddingValues(top = 14.dp, bottom = maxOf(bottom, 84.dp) + 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = maxOf(bottom, 84.dp) + 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("brand") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 19.dp).heightIn(min = 44.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Bolt()
+                val deep = Ocean.deep
+                val foam = Ocean.foam
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Brush.linearGradient(listOf(foam, deep, Ocean.indigo)))
+                    .border(.75.dp,Color.White.copy(.5f),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center) {
+                    Glyph(Mark.Bolt,Color.White,23.dp)
+                }
                 Spacer(Modifier.width(9.dp))
-                Text("ChargeTune", color = Ocean.ink, fontWeight = FontWeight.Bold, fontSize = 24.sp,
-                    letterSpacing = (-.8).sp, modifier = Modifier.weight(1f))
-                Row(Modifier.liquidSurface(22.dp).clickable(enabled = !app.busy) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val size = (maxWidth.value / (5.3f * LocalDensity.current.fontScale)).coerceIn(13f, 23f)
+                    Text("ChargeTune", color = Ocean.ink, fontWeight = FontWeight.SemiBold, fontSize = size.sp,
+                        letterSpacing = (-.7).sp, maxLines = 1)
+                }
+                Row(Modifier.touchAction(!app.busy && !edit) {
                     if (app.rooted) app.init() else app.requestRoot()
-                }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).background(if (app.rooted) Color(0xFF0CC297) else Ocean.accent, CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (app.rooted) "已授权" else "本机模式", color = Ocean.ink, fontSize = 13.sp)
+                }.heightIn(min=44.dp).padding(horizontal=8.dp),verticalAlignment = Alignment.CenterVertically) {
+                    val dot = if (app.rooted) Color(0xFF00AA82) else Ocean.muted
+                    Box(Modifier.size(13.dp).background(dot.copy(.17f),CircleShape),contentAlignment=Alignment.Center) {
+                        Box(Modifier.size(6.dp).background(dot,CircleShape))
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (app.rooted) "已授权" else "授权 root", color = Ocean.muted, fontSize = 13.sp)
+                }
+                if (!manage) Box(Modifier.size(44.dp).touchAction(!app.busy) { edit = !edit }
+                    .padding(3.dp).liquidSurface(19.dp),contentAlignment=Alignment.Center) {
+                    Glyph(if(edit) Mark.Close else Mark.Grid,Ocean.ink,20.dp, if(edit) "取消排序" else "首页排序")
                 }
             }
         }
-        item("switch") {
-            Segments("实时监测", "循环与容量", manage,
-                Modifier.padding(horizontal = 16.dp).fillMaxWidth().liquidSurface(24.dp), large = true) { manage = it }
-        }
-        if (manage) {
-            batteryCards(app, backdrop) { picker.launch(arrayOf("*/*")) }
+        if (edit) {
+            item("arrange") {
+                ArrangeDashboard(app.homeOrder,{ edit = false }) {
+                    app.saveHomeOrder(it)
+                    edit = false
+                    scroll.requestScrollToItem(0)
+                }
+            }
         } else {
-            item("power") { PowerCard(app.samples.lastOrNull(), app.scene.warning, app.details.protocol) }
-            item("links") {
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val power = app.live?.takeIf { it.canSet || it.hasQueue }
-                    Shortcut(false, if (power != null) "实时调功率" else "充电调校", when {
-                        power?.queueState == "pending" -> "已预约 ${power.queuedText.orEmpty()}"
-                        power?.deferPower == true -> "下次充电应用"
-                        power != null -> "设置上限与恢复"
-                        app.profile != null -> "查看当前镜像"
-                        else -> "导入 DTBO"
-                    }, Modifier.weight(1f)) { onTab(1) }
-                    Shortcut(true, "温控场景", app.scene.title, Modifier.weight(1f)) { onTab(2) }
+            item("switch") {
+                Segments("实时功率", "循环与容量", manage,
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().lens(26.dp), large = true, select = select)
+            }
+            if (manage) {
+                batteryCards(app, backdrop) { picker.launch(arrayOf("*/*")) }
+            } else for (id in app.homeOrder) item(id) {
+                when(id) {
+                    "power" -> PowerCard(app.samples.lastOrNull(), app.scene.warning, app.details.protocol)
+                    "live" -> LivePower(app)
+                    "trend" -> TrendCard(app) { export.launch("ChargeTune_${System.currentTimeMillis()}.csv") }
                 }
             }
-            item("trend") {
-                TrendCard(app) { export.launch("ChargeTune_${System.currentTimeMillis()}.csv") }
-            }
         }
-    }
-}
-
-@Composable
-private fun Bolt() {
-    Canvas(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp))
-        .background(Brush.linearGradient(listOf(Ocean.mint, Ocean.blue, Ocean.violet)))) {
-        val u = size.width / 36
-        drawPath(Path().apply {
-            moveTo(21*u, 4.5f*u)
-            lineTo(8.6f*u, 20*u)
-            lineTo(16.9f*u, 20*u)
-            lineTo(14.5f*u, 31.5f*u)
-            lineTo(27.5f*u, 15*u)
-            lineTo(19.2f*u, 15*u)
-            close()
-        }, Color.White)
     }
 }
 
@@ -121,15 +125,26 @@ private fun Bolt() {
 internal fun Segments(left: String, right: String, second: Boolean, modifier: Modifier = Modifier,
                       large: Boolean = false, select: (Boolean) -> Unit) {
     val dark = LocalOceanDark.current
-    Row(modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(left, right).forEachIndexed { index, label ->
-            val active = (index == 1) == second
-            val fill = if (!active) Color.Transparent else if (dark) Color(0xFF255393) else Color.White
-            Box((if (large) Modifier.weight(1f) else Modifier).clip(CircleShape).background(fill)
-                .clickable { select(index == 1) }.padding(horizontal = 12.dp, vertical = if (large) 9.dp else 6.dp),
-                contentAlignment = Alignment.Center) {
-                Text(label, color = if (active) Ocean.accent else Ocean.muted, fontSize = if (large) 15.sp else 13.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+    val fraction = animateFloatAsState(if (second) 1f else 0f,
+        if (LocalMotion.current) spring(dampingRatio = .86f, stiffness = 480f) else snap(),label="selection")
+    val width = if (left == "W") 102.dp else 112.dp
+    val fill = if (dark) Color(0xFF2C4B54) else Color.White
+    Box((if (large) modifier else modifier.width(width)).padding(4.dp)) {
+        Box(Modifier.matchParentSize().padding(vertical=if (large) 0.dp else 1.dp)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(.5f)
+                .graphicsLayer { translationX = size.width*fraction.value }
+                .shadow(3.dp,CircleShape,spotColor=Color(0x6635424D))
+                .background(fill,CircleShape).border(.8.dp,Color.White.copy(if (dark) .17f else .90f),CircleShape))
+        }
+        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+            listOf(left, right).forEachIndexed { index, label ->
+                val active = (index == 1) == second
+                Box(Modifier.weight(1f).heightIn(min=if(large) 41.dp else 35.dp).clip(CircleShape)
+                    .selectable(active,role=Role.Tab) { select(index == 1) },
+                    contentAlignment = Alignment.Center) {
+                    Text(label, color = if (active) Ocean.accent else Ocean.muted, fontSize = if (large) 15.sp else 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                }
             }
         }
     }
@@ -139,104 +154,65 @@ private fun Number?.formatted(digits: Int = 1) = this?.let { String.format(Local
 
 @Composable
 private fun PowerCard(point: BatteryPoint?, warning: Boolean, protocol: String?) {
-    SectionCard(insideMargin = PaddingValues(horizontal = 18.dp, vertical = 17.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LiquidOrb(point?.level, point?.status == "充电中", Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Caption("电池侧功率")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val power = point?.watts
-                    Text(power.formatted(if (power != null && power >= 100) 1 else 2),
-                        fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = (-1.4f).sp, color = Ocean.ink)
-                    Text(" W", fontSize = 17.sp, color = Ocean.muted, fontWeight = FontWeight.Medium)
+    SectionCard(insideMargin = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1.23f)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Glyph(Mark.Bolt,Ocean.accent,16.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("电池侧功率",color=Ocean.muted,fontWeight=FontWeight.Medium,fontSize=14.sp)
                 }
-                Spacer(Modifier.height(5.dp))
-                StatusBadgeChip(point?.status ?: "采样中", Ocean.accent)
-                Spacer(Modifier.height(7.dp))
-                Caption(if (point?.source == "电池供电") point.source else protocol ?: point?.source ?: "—")
+                val power=point?.watts
+                val reading=power.formatted(if (power != null && power>=100) 1 else 2)
+                val scale=LocalDensity.current.fontScale.coerceAtLeast(1f)
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
+                    val font=(maxWidth.value/(3.38f*scale)).toInt().coerceIn(26,48)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        FlowNumber(reading,font,Ocean.ink)
+                        Text(" W",fontSize=19.sp,color=Ocean.muted,fontWeight=FontWeight.Medium,
+                            modifier=Modifier.padding(top=(font/3).dp))
+                    }
+                }
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    val charging=point?.status=="充电中"
+                    val tint=if(charging) Ocean.accent else Ocean.muted
+                    Box(Modifier.background(tint.copy(.105f),CircleShape).padding(horizontal=9.dp,vertical=4.dp)) {
+                        Text(point?.status?:"采样中",fontSize=13.sp,color=tint,fontWeight=FontWeight.SemiBold)
+                    }
+                    val source=if(point?.source=="电池供电") null else protocol ?: point?.source
+                    if(!source.isNullOrBlank()) Text(source,Modifier.padding(start=8.dp),fontSize=13.sp,
+                        color=Ocean.muted,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
             }
+            TideGauge(point?.level, point?.status=="充电中", Modifier.weight(1f))
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ocean.line))
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth()) {
-            Metric("温度", point?.temperature.formatted(), "°C", Modifier.weight(1f), warning)
-            Metric("电压", point?.voltageMv?.div(1000.0).formatted(2), "V", Modifier.weight(1f))
-            Metric("电流", point?.currentUa?.div(1000000.0).formatted(2), "A", Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+            Metric("温度",point?.temperature.formatted(),"°C",Modifier.weight(1f),warning,Mark.Heat)
+            Box(Modifier.width(1.dp).height(28.dp).background(Ocean.line))
+            Metric("电压",point?.voltageMv?.div(1000.0).formatted(2),"V",Modifier.weight(1f),icon=Mark.Bolt)
+            Box(Modifier.width(1.dp).height(28.dp).background(Ocean.line))
+            Metric("电流",point?.currentUa?.div(1000000.0).formatted(2),"A",Modifier.weight(1f),icon=Mark.Current)
         }
     }
 }
 
 @Composable
-internal fun Metric(label: String, value: String, unit: String, modifier: Modifier, warn: Boolean = false) {
+internal fun Metric(label: String, value: String, unit: String, modifier: Modifier, warn: Boolean = false, icon: Mark? = null) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Caption(label)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if(icon!=null) {
+                Glyph(icon,if(warn) Color(0xFFE05554) else Ocean.accent,14.dp)
+                Spacer(Modifier.width(4.dp))
+            }
+            Caption(label)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(value, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
                 color = if (warn) Color(0xFFEB526A) else Ocean.ink)
             Text(" $unit", fontSize = 12.sp, color = Ocean.muted)
-        }
-    }
-}
-
-@Composable
-private fun LiquidOrb(level: Int?, charging: Boolean, modifier: Modifier) {
-    val phase = if (charging && level != null && level in 1..99) {
-        rememberInfiniteTransition(label = "charging").animateFloat(
-            0f, (PI*2).toFloat(), infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "tide")
-    } else null
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.widthIn(max = 154.dp).fillMaxWidth().aspectRatio(1f).graphicsLayer()) {
-            val d = size.minDimension
-            val r = d * .465f
-            val c = center
-            val t = phase?.value ?: .7f
-            val frost = Color(0xFFAEF7FF)
-            val electric = Color(0xFF41ECFF)
-            drawCircle(Brush.radialGradient(listOf(Ocean.blue.copy(.45f), Ocean.blue.copy(0f)), c, d*.5f))
-            drawCircle(Brush.linearGradient(listOf(Color.White, Ocean.mint.copy(.4f), Ocean.blue, Color.White)), r*1.06f)
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF295AA3), Color(0xFF071D51)), c-Offset(r*.22f,r*.42f), r*1.4f), r)
-            val clip = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
-            clipPath(clip) {
-                if (level != null && level > 0) {
-                    val line = c.y + r - 2*r*level/100f
-                    for (layer in 0..1) {
-                        val wave = Path()
-                        val amplitude = minOf(r*.079f, r*minOf(level, 100-level)/100f)
-                        for (i in 0..64) {
-                            val y = line + amplitude*sin(i/64f*6.5f + if (layer == 1) t else 3f-t)
-                            if (i == 0) wave.moveTo(0f,y) else wave.lineTo(i*d/64f,y)
-                        }
-                        wave.lineTo(d,d)
-                        wave.lineTo(0f,d)
-                        wave.close()
-                        if (layer == 0) drawPath(wave, electric.copy(.55f)) else {
-                            drawPath(wave, Brush.verticalGradient(listOf(Color(0xFF10D6F2),
-                                Color(0xFF1973EF), Color(0xFF5547F6)), line-amplitude, d))
-                            drawPath(wave, frost, style = Stroke(d*.009f))
-                        }
-                    }
-                    for ((x, y, a) in listOf(Triple(.25f, .67f, .018f), Triple(.73f, .76f, .026f),
-                        Triple(.79f, .70f, .011f), Triple(.39f, .845f, .012f))) {
-                        if (y*d > line+d*.08f) drawCircle(Color.White.copy(.42f), a*d, Offset(x*d, y*d), style = Stroke(d*.006f))
-                    }
-                }
-                drawCircle(Brush.radialGradient(listOf(Color(0x55132970), Color(0x32132970),
-                    Color.Transparent, Color(0x8863EEFF)), c, r), r)
-                drawOval(Brush.verticalGradient(listOf(Color.White.copy(.37f), Color.Transparent), 0f, r*.74f),
-                    Offset(d*.19f, d*.054f), Size(d*.62f, d*.33f))
-            }
-            drawCircle(Color.White.copy(.68f), r, style = Stroke(d*.009f))
-            drawArc(Color.White.copy(.9f), 210f, 48f, false, Offset(d*.064f, d*.064f), Size(d*.872f, d*.872f),
-                style = Stroke(d*.021f, cap = StrokeCap.Round))
-            drawArc(electric, 24f, 75f, false, Offset(d*.064f, d*.064f), Size(d*.872f, d*.872f),
-                style = Stroke(d*.012f, cap = StrokeCap.Round))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(level?.toString() ?: "—", color = Color.White, fontWeight = FontWeight.Bold,
-                letterSpacing = (-1.5f).sp, fontSize = if (level == 100) 35.sp else 42.sp)
-            Text("%", fontSize = 18.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -255,10 +231,20 @@ private fun TrendCard(app: AppState, export: () -> Unit) {
     val tint = if (temperature && !LocalOceanDark.current) Ocean.violet else Ocean.accent
     SectionCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            CardTitle("实时曲线", Modifier.weight(1f))
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val available = maxWidth.value
+                val label = 68f * LocalDensity.current.fontScale
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (available >= label + 36f) {
+                        Glyph(Mark.Chart,Ocean.accent,21.dp)
+                        Spacer(Modifier.width(7.dp))
+                    }
+                    CardTitle(if (available >= label + 6f) "实时曲线" else "曲线")
+                }
+            }
             Segments("功率", "温度", temperature, Modifier.background(Ocean.accent.copy(.085f), CircleShape)) { temperature = it }
             Spacer(Modifier.width(6.dp))
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !app.busy && samples.isNotEmpty(), onClick = export),
+            Box(Modifier.size(44.dp).clip(CircleShape).touchAction(!app.busy && samples.isNotEmpty(), export),
                 contentAlignment = Alignment.Center) {
                 Icon(MiuixIcons.Symbol.Download.toImageVector(), contentDescription = "导出 CSV",
                     tint = Ocean.accent, modifier = Modifier.size(22.dp))
@@ -273,7 +259,7 @@ private fun TrendCard(app: AppState, export: () -> Unit) {
             val range = maxOf(high-low, if (temperature) 1.0 else .5)
             val base = if (temperature) low else maxOf(0.0, low - range*.1)
             Caption("均值  ${valid.average().formatted(digits)} $unit     峰值  ${high.formatted(digits)} $unit")
-            Canvas(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 4.dp).height(75.dp)) {
+            Canvas(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 4.dp).height(66.dp)) {
                 val w = size.width
                 val h = size.height
                 for (i in 0..3) drawLine(tint.copy(.16f), Offset(0f, h*i/3), Offset(w,h*i/3),
@@ -288,7 +274,7 @@ private fun TrendCard(app: AppState, export: () -> Unit) {
                     fill.lineTo(last!!.x, h)
                     fill.close()
                     drawPath(fill, Brush.verticalGradient(listOf(tint.copy(.38f), tint.copy(.015f))))
-                    drawPath(path, Brush.horizontalGradient(listOf(Ocean.mint, tint)),
+                    drawPath(path, Brush.horizontalGradient(listOf(tint.copy(.7f), tint)),
                         style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                     first = null
                     last = null
@@ -313,30 +299,15 @@ private fun TrendCard(app: AppState, export: () -> Unit) {
                 finish()
                 if (end != null) {
                     drawCircle(tint.copy(.20f), 8.dp.toPx(), end)
-                    drawCircle(Color.White, 5.dp.toPx(), end)
+                    drawCircle(Color.White, 4.dp.toPx(), end)
                     drawCircle(tint, 3.5.dp.toPx(), end)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Caption(samples.first().stamp())
-                Caption("每 2 秒采样")
+                Caption("每 2 秒")
                 Caption(samples.last().stamp())
             }
         }
-    }
-}
-
-@Composable
-private fun Shortcut(thermal: Boolean, title: String, detail: String, modifier: Modifier, action: () -> Unit) {
-    Column(modifier.liquidSurface(23.dp).clickable(onClick = action).padding(15.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (thermal) MiuixIcons.Symbol.CoolingFan.toImageVector() else MiuixIcons.Symbol.BatteryNew100Charging.toImageVector(),
-                contentDescription = null, modifier = Modifier.size(25.dp), tint = if (thermal && !LocalOceanDark.current) Ocean.violet else Ocean.accent)
-            Spacer(Modifier.weight(1f))
-            Text("›", color = Ocean.muted, fontSize = 21.sp)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ocean.ink)
-        Caption(detail)
     }
 }

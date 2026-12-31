@@ -11,7 +11,7 @@ import subprocess
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "ChargeTune-1.5.0-Module.zip"
+ARCHIVE = ROOT / "ChargeTune-1.6.0-Module.zip"
 PKG = "com.chargetune.tuner"
 SERIAL = "emulator-5582"
 REMOTE = "/data/local/tmp/ct-companion-" + uuid.uuid4().hex
@@ -58,19 +58,19 @@ def boot(expected):
     status = run("cat module/install-app.status")
     if status != expected:
         raise AssertionError((expected, status))
-    expect_version(8)
+    expect_version(11)
 
 
 def exercise():
     activate()
     boot("installed")
-    print("PASS first auto-install, Android package manager confirmed code 8", flush=True)
+    print("PASS first auto-install, Android package manager confirmed code 11", flush=True)
     activate()
     boot("current")
     print("PASS duplicate skipped", flush=True)
     # Only uninstall our fresh fixture, never an app found at test startup.
     require_avd()
-    expect_version(8)
+    expect_version(11)
     if "Success" not in adb("uninstall", PKG):
         raise RuntimeError("Could not remove fixture")
     run("sh module/service.sh")
@@ -78,27 +78,27 @@ def exercise():
         raise AssertionError("Manually removed app was installed again")
     print("PASS no automatic resurrection on later boot", flush=True)
     print(run("sh module/action.sh"), flush=True)
-    expect_version(8)
+    expect_version(11)
     run("sleep 3; pidof com.chargetune.tuner")
     state = adb("shell", "dumpsys activity activities")
     if PKG + ".POWER" not in state or PKG + "/.MainActivity" not in state:
         raise AssertionError("Action did not open the power page")
     print("PASS action installs the app and starts the power page", flush=True)
     require_avd()
-    expect_version(8)
+    expect_version(11)
     if "Success" not in adb("uninstall", PKG):
         raise RuntimeError("Could not remove fixture")
-    old = ROOT / "ChargeTune-1.4.3.apk"
+    old = ROOT / "ChargeTune-1.5.2.apk"
     if not old.is_file():
-        print("SKIP upgrade, no archived 1.4.3 APK")
+        print("SKIP upgrade, no archived 1.5.2 APK")
         return
-    if sha256(old.read_bytes()).hexdigest() != "92237d6a717dc1329617b7bad196263fa3e5f8604885604b4135f077c6ae2d2c":
+    if sha256(old.read_bytes()).hexdigest() != "0204acd0e24d497a8ea815e56ab1388a1a076a61712a8b548db40fb3ed9b8745":
         raise RuntimeError("Unexpected archived build")
     adb("install", str(old))
-    expect_version(7)
+    expect_version(10)
     activate()
     boot("installed")
-    print("PASS upgrade 1.4.3 to 1.5.0", flush=True)
+    print("PASS upgrade 1.5.2 to 1.6.0", flush=True)
 
 
 def main():
@@ -125,7 +125,7 @@ def main():
                     raw = raw.replace(b"/data/adb/chargetune/live/profile", b"$MODDIR/no-profile")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(raw)
-        if (module / "app/ChargeTune.apk").read_bytes() != (ROOT / "ChargeTune-1.5.0.apk").read_bytes():
+        if (module / "app/ChargeTune.apk").read_bytes() != (ROOT / "ChargeTune-1.6.0.apk").read_bytes():
             raise ValueError("Unexpected APK")
         adb("shell", "mkdir -m 700 " + REMOTE)
         try:

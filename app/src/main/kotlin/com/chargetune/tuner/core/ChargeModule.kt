@@ -1,6 +1,6 @@
 package com.chargetune.tuner.core
 
-internal enum class ChargeDriver { OPLUS, QTI, MCA, NONE }
+internal enum class ChargeDriver { OPLUS, QTI, MCA, SIC, NONE }
 
 internal data class Thresholds(val warm: Int, val hot: Int, val warmCpu: Int, val hotCpu: Int) {
     val valid get() = warm in 33..50 && hot in warm + 2..52 && warmCpu in 50..95 && hotCpu in 35..warmCpu
@@ -49,6 +49,8 @@ internal data class ModuleStatus(
     val voltageUv: Int? = null,
     val mcaSteps: List<Int> = emptyList(),
     val mcaReason: String? = null,
+    val mcaSource: String? = null,
+    val instant: Boolean = false,
     val chargeStatus: String = "Unknown",
     val queueState: String = "",
     val queueAmount: Int? = null,
@@ -79,7 +81,8 @@ internal data class ModuleStatus(
         xiaomiError in listOf("restart", "mount", "interrupted") -> "上次定制未能恢复，已保留官方配置。"
         else -> null
     }
-    val currentControl get() = driver == ChargeDriver.QTI || driver == ChargeDriver.MCA
+    val currentControl get() = driver == ChargeDriver.QTI || driver == ChargeDriver.MCA || driver == ChargeDriver.SIC
+    val canInstant get() = instant && chargeStatus == "Charging" && canSet
     val deferPower get() = queueState.isNotEmpty() && chargeStatus != "Charging"
     val queuedText: String? get() = queueAmount?.let {
         if (queueCurrent) "$it mA" else "$it W" + (queuePercent?.let { p -> " · $p%" } ?: "")
@@ -96,7 +99,8 @@ internal data class ModuleStatus(
         else -> null
     }
     val canSet get() = ok && !conflict && driver != ChargeDriver.NONE &&
-        (driver != ChargeDriver.MCA || (mcaSteps.size == 15 && maxMa >= minMa))
+        (driver != ChargeDriver.MCA || (mcaSteps.size in 2..32 && minMa == mcaSteps.last() &&
+            maxMa in mcaSteps && mcaLevel != null && mcaLevel in 0..mcaSteps.size))
     fun mcaPreview(input: Int, current: Boolean): Pair<Int, Int>? {
         if (driver != ChargeDriver.MCA || !canSet) return null
         val target = if (current) {
@@ -109,6 +113,27 @@ internal data class ModuleStatus(
         val step = mcaSteps.indexOfFirst { it <= target && it <= maxMa }
         return if (step < 0) null else step + 1 to mcaSteps[step]
     }
+    // The selected watt cap and the driver's mA ceiling are independent.
+    fun previewWattsMa(w: Int): Int? {
+        val uv = voltageUv ?: return null
+        if (!canSet || w !in minW..maxW || maxMa < minMa) return null
+        return when (driver) {
+            ChargeDriver.MCA -> mcaPreview(w, false)?.second
+            ChargeDriver.SIC -> minOf(maxMa, (w * 1_000_000_000L / uv).toInt()).takeIf { it >= minMa }
+            else -> null
+        }
+    }
+
+    fun exceedsCeiling(w: Int): Boolean = previewWattsMa(w) != null &&
+        w * 1_000_000_000L > maxMa.toLong() * (voltageUv ?: 0)
+
+    fun estimateLimit(ma: Int?): String? {
+        val uv = voltageUv ?: return null
+        val tenths = (ma ?: return null).toLong() * uv / 100_000_000L
+        val value = if (tenths % 10 == 0L) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
+        return "≈ $value W"
+    }
+
     val canHeat get() = ok && !eclipseActive && !paused && thermal != null && temperature != null && (cpus > 0 || canSet)
     val workerStopped get() = ok && !paused && thermal != null && thermal != HeatMode.OFF && !worker
     val restorePending get() = ok && thermal == HeatMode.OFF &&
@@ -118,11 +143,11 @@ internal data class ModuleStatus(
         (ok && (hasEclipseGuard || thermal == null || (thermal == HeatMode.OFF && !restorePending)))
 
     val thermalIssue: String? get() = when {
-        thermError == "conflict" -> "系统已接管限充，请在调校页检查快照。"
+        thermError == "conflict" -> "系统已接管限充，请在功率页检查快照。"
         restorePending && thermError == "cpu" -> "自定义档已关闭，部分 CPU 簇的频率上限尚未恢复。"
         restorePending -> "自定义档已关闭，充电驱动设置尚未恢复。"
         thermError == "cpu" -> "部分 CPU 频率限制未生效。"
-        thermError == "charge" -> "驱动未应用自定义限充，请查看调校页。"
+        thermError == "charge" -> "驱动未应用自定义限充，请查看功率页。"
         thermError == "eclipse" && thermal != HeatMode.OFF -> "小米专属 · 定制温控正在接管，自定义档已暂停。"
         thermError == "sensor" -> "缺少温度读数，请检查电池传感器。"
         else -> null
@@ -134,6 +159,7 @@ internal data class ModuleStatus(
         "xi_stock_restart" -> "已撤销定制挂载，未确认官方温控已载入，请重启手机"
         "xi_restart" -> "未确认小米温控服务已载入新配置，请核对状态"
         "xi_modified" -> "配置已变化，已取消写入。请刷新后重新打开"
+        "changed" -> "充电状态或接口已变化，请重试"
         "unsupported" -> "本机没有可用的控制接口"
         "eclipse" -> ECLIPSE_CONFLICT
         "conflict" -> "系统已接管驱动，请先清除失效快照"
@@ -173,6 +199,7 @@ internal sealed interface ModuleAction {
             before.queueError != now.queueError) return false
         if (this == CancelQueued) return true
         if (before.driver != now.driver || before.family != now.family || before.conflict != now.conflict ||
+            before.mcaSteps != now.mcaSteps || before.instant != now.instant ||
             before.manual != now.manual || before.baseW != now.baseW ||
             before.baseMa != now.baseMa || before.basePct != now.basePct) return false
         if (this is Watts || this is Current) {
@@ -181,6 +208,25 @@ internal sealed interface ModuleAction {
         return before.thermal == now.thermal && before.thresholds == now.thresholds &&
             (before.stage != now.stage || (before.enabled == now.enabled && before.watts == now.watts &&
                 before.percent == now.percent && before.ma == now.ma && before.mcaLevel == now.mcaLevel))
+    }
+
+    fun instantCommand(s: ModuleStatus): String {
+        check(s.canInstant && (this is Watts || this is Current)) { "充电状态已变化，未提交" }
+        return "now ${s.driver.name.lowercase()} ${command(s)}"
+    }
+
+    fun matchesPower(s: ModuleStatus): Boolean {
+        if (!s.ok || s.conflict || !s.manual || !s.saved || !s.enabled) return false
+        return when (this) {
+            is Watts -> s.baseW == value && (if (s.driver == ChargeDriver.OPLUS)
+                s.basePct == percent && (s.watts ?: 0) in 1..value
+                else s.currentControl && (s.baseMa ?: 0) in 1..s.maxMa &&
+                    (s.ma ?: 0) in 1..(s.baseMa ?: 0))
+            is Current -> s.currentControl && (s.baseMa ?: 0) in 1..ma &&
+                (s.ma ?: 0) in 1..(s.baseMa ?: 0) &&
+                (if (s.driver == ChargeDriver.MCA) s.mcaPreview(ma, true)?.second == s.baseMa else s.baseMa == ma)
+            else -> false
+        }
     }
 
     fun command(s: ModuleStatus): String {
@@ -249,8 +295,8 @@ internal object ChargeModule {
     ))
 
     @Synchronized
-    fun apply(action: ModuleAction, status: ModuleStatus): ModuleStatus {
-        val args = action.command(status)
+    fun apply(action: ModuleAction, status: ModuleStatus, immediate: Boolean = false): ModuleStatus {
+        val args = if (immediate) action.instantCommand(status) else action.command(status)
         return parse(Shell.exec("sh $ROOT/ctl.sh $args", 20)) ?: ModuleStatus("io")
     }
 
@@ -287,18 +333,18 @@ internal object ChargeModule {
         val settings = Thresholds(number("warm") ?: 0, number("hot") ?: 0,
             number("warm_cpu") ?: 0, number("hot_cpu") ?: 0)
         val steps = fields["mca_steps"]?.split(',')?.map { it.toIntOrNull() ?: 0 }
-            ?.takeIf { values -> values.size == 15 && values.all { it in 500..15000 } &&
-                values.zipWithNext().all { (a, b) -> a > b } } ?: emptyList()
+            ?.takeIf { values -> values.size in 2..32 && values.all { it in 1..30000 } && values.first() > values.last() &&
+                values.zipWithNext().all { (a, b) -> a >= b } } ?: emptyList()
         return ModuleStatus(
             error, driver ?: ChargeDriver.NONE, enabled = flag("enabled"),
             watts = number("watts"), ma = number("ma"), percent = number("percent"),
             maxW = (number("max_w") ?: if (driver == ChargeDriver.OPLUS) 120 else 0).coerceIn(0,120),
-            maxMa = (number("max_ma") ?: 0).coerceIn(0, if (driver == ChargeDriver.MCA) 15000 else 3000),
-            minMa = (number("min_ma") ?: 1).coerceIn(1,15000),
+            maxMa = (number("max_ma") ?: 0).coerceIn(0, if (driver == ChargeDriver.QTI) 3000 else 30000),
+            minMa = (number("min_ma") ?: 1).coerceIn(1,30000),
             minW = (number("min_w") ?: 1).coerceIn(1,120),
             voltageUv = number("uv")?.takeIf { it in 1_000_000..20_000_000 },
             mcaSteps = steps,
-            mcaReason = fields["mca_reason"],
+            mcaReason = fields["mca_reason"], mcaSource = fields["mca_source"], instant = flag("instant"),
             xiaomi = fields["xiaomi"]?.takeIf { it == "builtin" || it == "external" } ?: "none",
             xiaomiSlot = fields["xiaomi_slot"]?.takeIf { it == "A" || it == "B" },
             xiaomiLock = flag("xiaomi_lock"),
@@ -309,7 +355,7 @@ internal object ChargeModule {
             queueAmount = number("queue_amount")?.takeIf {
                 fields["queue"] == "pending" && when (fields["queue_kind"]) {
                     "watts" -> it in 1..120
-                    "current" -> it in 1..15000
+                    "current" -> it in 1..30000
                     else -> false
                 }
             },

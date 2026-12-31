@@ -41,7 +41,7 @@ const screenshot = async (page,file) => {
         exec(command,opts,cb) {
           if(!command.startsWith(prefix)||opts!=="{}"||!/^ctCallback_\d+_\d+$/.test(cb)) throw Error('ABI mismatch');
           const parts = command.slice(prefix.length).split(" ");
-          const [op,...args] = parts;
+          const [op,...args] = parts[0]==="now" ? parts.slice(2) : parts;
           window.calls.push(parts.join(" "));
           let d=window.data;
           if(window.inject && op!=="status") {
@@ -54,8 +54,14 @@ const screenshot = async (page,file) => {
           if(op==="cancel") Object.assign(d,{queue:"idle"});
           if(op==="watts"||op==="current"){
             const w = d.driver==="oplus"?args[0]:"";
-            const ma = ["mca","qti"].includes(d.driver)?(op==="watts"?Math.floor(1e9*args[0]/d.uv):args[0]):"";
-            Object.assign(d,{manual:1,enabled:1,saved:1,base_w:w,base_ma:ma,base_pct:args[1]??"",watts:w,ma,percent:args[1]??""});
+            let ma = ["mca","sic","qti"].includes(d.driver)?(op==="watts"?Math.floor(1e9*args[0]/d.uv):args[0]):"";
+            if (["mca","sic"].includes(d.driver)) ma = Math.min(ma, d.max_ma);
+            if (d.driver === "mca") {
+              const steps=d.mca_steps.split(",").map(Number);
+              d.mca_level=steps.findIndex(n=>n<=ma)+1;
+              ma=steps[d.mca_level-1];
+            }
+            Object.assign(d,{manual:1,enabled:1,saved:1,base_w:op==="watts" ? args[0] : "",base_ma:ma,base_pct:args[1]??"",watts:w,ma,percent:args[1]??""});
           }
           if(op==="restore") Object.assign(d,{enabled:0,manual:0,saved:0});
           if(op==="forget") Object.assign(d,{conflict:0,saved:0,manual:0});
@@ -104,6 +110,20 @@ const screenshot = async (page,file) => {
     assert.equal(await p.textContent('#level'),'73');
     assert.equal(await p.textContent('#w'),'15.26');
     assert.equal(await p.textContent('#amount'),'20');
+    // New columns appear on the more significant side, without stale digits in text or the accessibility tree.
+    await p.emulateMedia({reducedMotion:"no-preference"});
+    await change(p,{level:100,ua:2000000});
+    assert.equal(await p.textContent('#level'),'100');
+    assert.equal(await p.textContent('#w'),'8.32');
+    assert.equal(await p.locator('#w span').count(),4);
+    assert.equal(await p.locator('#level span').count(),3);
+    await p.emulateMedia({reducedMotion:"reduce"});
+    await change(p,{level:73,ua:3667300});
+    assert.equal(await p.textContent('#level'),'73');
+    assert.equal(await p.textContent('#w'),'15.26');
+    assert.equal(await p.locator('#w span, #level span').count(),0);
+    assert.deepEqual(await callLog(p),[]);
+    await p.emulateMedia({reducedMotion:"no-preference"});
     await trend(p);
     assert.notEqual(await p.textContent('#oldest'),await p.textContent('#newest'));
     assert.match(await p.textContent('#averages'),/平均 .* W.*峰值 .* W/);
@@ -218,6 +238,38 @@ const screenshot = async (page,file) => {
     assert.equal(await p.isVisible('#cancelQueue'),true);
     await confirm(p,'cancelQueue');
     assert.equal(await p.isVisible('#nextCharge'),false);
+    await p.close();
+
+    p = await open({device:"other",family:"none",driver:"mca",max_ma:10500,min_ma:500,max_w:70,min_w:2,
+      mca_level:2,instant:1,queue:"idle",mca_steps:"13000,10500,9000,7000,3500,1500,500",uv:4000000,ma:10500,manual:0,enabled:1});
+    await set(p,"target",22);await set(p,"target",30);
+    assert.deepEqual(await callLog(p),[]);
+    await p.dispatchEvent("#target","change"); await settled(p);
+    assert.deepEqual(await callLog(p),["now mca watts 30"]);
+    assert.match(await p.textContent("#active"),/7000 mA/);
+    await p.click("#presets button[value='15']");await settled(p);
+    assert.equal((await callLog(p)).at(-1),"now mca watts 15");
+    assert.equal(await p.getAttribute("#target","max"),"70");
+    await p.click("#presets button[value='70']");await settled(p);
+    assert.equal((await callLog(p)).at(-1),"now mca watts 70");
+    assert.match(await p.textContent("#estimate"),/第 2 档.*10500 mA ≈ 42 W/);
+    assert.match(await p.textContent("#active"),/10500 mA/);
+    await screenshot(p,"instant-mca");
+    await change(p,{status:"Discharging"});
+    await set(p,'target',17);await p.dispatchEvent("#target","change");await settled(p);
+    assert.equal((await callLog(p)).length,3);
+    await click(p,"apply");assert.equal((await callLog(p)).at(-1),"queue watts 17");
+    await p.close();
+
+    p = await open({device:"annibale",driver:"sic",family:"k90",max_ma:10500,min_ma:500,max_w:70,min_w:2,
+      mca_level:2,instant:1,queue:"idle",uv:4000000,ma:10500,manual:0,enabled:1});
+    await p.click("#presets button[value='30']");await settled(p);
+    assert.deepEqual(await callLog(p),["now sic watts 30"]);
+    assert.match(await p.textContent("#active"),/7500 mA/);
+    await p.click("#presets button[value='70']");await settled(p);
+    assert.equal((await callLog(p)).at(-1),"now sic watts 70");
+    assert.match(await p.textContent("#estimate"),/10500 mA ≈ 42 W/);
+    assert.match(await p.textContent("#active"),/10500 mA/);
     await p.close();
 
     p = await open({device:'annibale',family:"k90",driver:"mca",max_ma:13500,min_ma:500,max_w:54,min_w:2,mca_level:0,

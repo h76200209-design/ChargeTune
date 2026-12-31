@@ -122,7 +122,7 @@ private fun ThermalOverviewCard(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    SectionCard {
+    SectionCard(expand = true) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CardTitle("定制温控", Modifier.weight(1f))
@@ -133,7 +133,7 @@ private fun ThermalOverviewCard(
         val active = app.live?.xiaomiSlot != null
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Caption("内置 Eclipse · $currentModeLabel" + if (app.thermalLocked) " · 已上锁" else "",
+            Caption("$currentModeLabel" + if (app.thermalLocked) " · 已上锁" else "",
                 Modifier.weight(1f))
             if (expanded && active) {
                 PillAction(if (app.thermalLocked) "解锁" else "上锁", !app.busy) { app.toggleLock() }
@@ -145,7 +145,7 @@ private fun ThermalOverviewCard(
             app.live?.paused == true -> "恢复官方会撤销临时配置，自定义档自动继续。"
             app.live?.allowsEclipse("pro") == false -> "请刷新模块状态。旧版需先关闭并还原自定义档。"
             active -> "切换方案或恢复官方，会撤销当前配置和手动编辑。"
-            else -> "按本机模板生成临时配置。生效期间，自定义档会暂停。"
+            else -> "启用后暂停自定义档。"
         })
         app.thermalError?.takeIf { it.isNotBlank() }?.let { err ->
             Spacer(Modifier.height(6.dp))

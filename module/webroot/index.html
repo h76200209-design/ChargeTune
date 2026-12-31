@@ -15,9 +15,9 @@
     <svg viewBox="0 0 400 820" preserveAspectRatio="none">
       <defs>
         <linearGradient id="glint" x1="1" y1="0" x2="0" y2="1">
-          <stop stop-color="#779cff" stop-opacity=".2"/>
+          <stop stop-color="#77b8bd" stop-opacity=".2"/>
           <stop offset=".52" stop-color="#fff" stop-opacity=".4"/>
-          <stop offset="1" stop-color="#00d7fe" stop-opacity=".32"/>
+          <stop offset="1" stop-color="#36c3b4" stop-opacity=".32"/>
         </linearGradient>
       </defs>
       <g fill="url(#glint)" stroke="#ffffff62">
@@ -42,7 +42,7 @@
     <nav class="glass segments tabs" aria-label="调校页面">
       <button id="powerTab" type="button" aria-pressed="true" aria-controls="tuning">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 2-11 12h8l-1 8 11-12h-8Z"/></svg>
-        功率调校
+        功率
       </button>
       <button id="thermalTab" type="button" aria-pressed="false" aria-controls="thermal">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12.9V5a3 3 0 1 1 6 0v7.9a5 5 0 1 1-6 0ZM12 9v8m-1 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0ZM18 5h3m-3 4h2"/></svg>
@@ -60,18 +60,18 @@
           <svg viewBox="0 0 120 120" aria-hidden="true">
             <defs>
               <radialGradient id="ocean" cx=".35" cy=".27" r=".75">
-                <stop stop-color="#4387d8"/><stop offset=".75" stop-color="#0c3579"/><stop offset="1" stop-color="#092056"/>
+                <stop stop-color="#64b1ae"/><stop offset=".75" stop-color="#17515b"/><stop offset="1" stop-color="#0b303d"/>
               </radialGradient>
               <linearGradient id="wave" x1=".35" x2=".53" y1="0" y2="1">
-                <stop stop-color="#02e4fb"/><stop offset=".5" stop-color="#1376ef"/><stop offset="1" stop-color="#6351ed"/>
+                <stop stop-color="#4de5c2"/><stop offset=".5" stop-color="#007970"/><stop offset="1" stop-color="#083441"/>
               </linearGradient>
               <radialGradient id="shine">
-                <stop stop-color="#00267c" stop-opacity=".32"/><stop offset=".74" stop-color="#06367a" stop-opacity=".05"/>
-                <stop offset="1" stop-color="#b2fffd" stop-opacity=".44"/>
+                <stop stop-color="#002f39" stop-opacity=".32"/><stop offset=".74" stop-color="#084f4c" stop-opacity=".05"/>
+                <stop offset="1" stop-color="#c5ffec" stop-opacity=".44"/>
               </radialGradient>
               <linearGradient id="pearl" x1=".13" y1=".2" x2=".85" y2=".88">
-                <stop stop-color="white"/><stop offset=".34" stop-color="#43f1ff"/>
-                <stop offset=".75" stop-color="#526af4"/><stop offset="1" stop-color="#66dcff"/>
+                <stop stop-color="white"/><stop offset=".34" stop-color="#74eed3"/>
+                <stop offset=".75" stop-color="#318383"/><stop offset="1" stop-color="#81e5d1"/>
               </linearGradient>
               <clipPath id="lens"><circle cx="60" cy="60" r="54"/></clipPath>
             </defs>
@@ -79,7 +79,7 @@
             <g clip-path="url(#lens)">
               <circle cx="60" cy="60" r="54" fill="url(#ocean)"/>
               <g id="tide" transform="translate(0,124)">
-                <path id="crest" fill="#62f8ff" fill-opacity=".68" d="M-120 0q30-13 60 0t60 0t60 0t60 0t60 0t60 0v145h-360Z"/>
+                <path id="crest" fill="#82f3db" fill-opacity=".68" d="M-120 0q30-13 60 0t60 0t60 0t60 0t60 0t60 0v145h-360Z"/>
                 <path id="swell" fill="url(#wave)" stroke="#c6faff" stroke-width=".85" d="M-120 0q30 13 60 0t60 0t60 0t60 0t60 0t60 0v145h-360Z"/>
                 <g stroke="white" fill="none" opacity=".55">
                   <circle cx="33" cy="24" r="2.4"/><circle cx="28" cy="31" r="1.2"/>
@@ -104,7 +104,7 @@
 
     <section class="glass panel" id="tuning" aria-labelledby="tuningHeading">
       <div class="row">
-        <h2 id="tuningHeading">实时调校</h2>
+        <h2 id="tuningHeading">实时调功率</h2>
         <span id="driver" class="chip">正在检测</span>
       </div>
       <div id="nextCharge" hidden>

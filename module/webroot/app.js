@@ -1,7 +1,29 @@
 (() => {
   "use strict";
   const byId = id => document.getElementById(id);
-  const txt = (id, value) => { byId(id).textContent = value; };
+  // Compare columns relative to the decimal point. Leave the slider readout synchronous.
+  const txt = (id, value) => {
+    const el = byId(id), next = String(value), last = el.textContent;
+    if (last === next) return;
+    const numeric = /^\d+(?:\.\d+)?$/;
+    if ((id !== "w" && id !== "level") || !numeric.test(last) || !numeric.test(next) ||
+        !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+      el.textContent = next;
+      return;
+    }
+    const delta = last.split(".")[0].length - next.split(".")[0].length;
+    const start = Number(next) > Number(last) ? "40%" : "-40%";
+    const columns = Array.from(next, (ch, i) => {
+      const digit = document.createElement("span");
+      digit.textContent = ch;
+      if (ch !== "." && last[i + delta] !== ch) {
+        digit.animate?.([{transform: `translateY(${start})`, opacity:.35}, {transform:"none", opacity:1}],
+          {duration:210, easing:"cubic-bezier(.23,1,.32,1)"});
+      }
+      return digit;
+    });
+    el.replaceChildren(...columns);
+  };
   const show = (id, visible) => { byId(id).hidden = !visible; };
   const pressed = (id, active) => byId(id).setAttribute("aria-pressed", String(active));
   const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -36,14 +58,15 @@
     bridge:"请在支持 WebUI 的 KernelSU 或 APatch 管理器中打开本模块。",
     format:"模块返回的数据不完整。请确认模块已启用并重启手机。",
     timeout:"模块响应超时，请刷新并核对当前设置。",
-    stale:"设备状态已变化，请重新核对后再应用。",
+    stale:"设备状态已变化，请重试。",
+    changed:"充电状态或接口已变化，请重试。",
     worker:"自定义温控服务没有运行，请检查模块状态。",
   };
   const errorText = code => Object.hasOwn(messages, code) ? messages[code] : "操作未能完成，请刷新后检查设备状态。";
   const sliders = ["warm", "hot", "warm_cpu", "hot_cpu"];
   const mcaName = d => d?.family === "k90" ? "K90" : d?.family === "k90ultra" ? "K90 Ultra" : "";
   const keys = ["ok", "enabled", "manual", "saved", "conflict", "level", "temp", "uv", "ua", "watts", "mca_level", "mca_ma",
-    "percent", "ma", "min_w", "min_ma", "max_w", "max_ma", "base_w", "base_pct", "base_ma", "worker", "queue_amount", "queue_pct", "cpus", "paused", ...sliders];
+    "percent", "ma", "min_w", "min_ma", "max_w", "max_ma", "base_w", "base_pct", "base_ma", "worker", "queue_amount", "queue_pct", "cpus", "paused", "instant", ...sliders];
   let model = null, offline = "", drawTemp = false, writing = false;
   let mode = "watts", amount = 15, ratio = 100, dirty = false, planDirty = false;
   let action = null, sequence = 0, inFlight = null, lastUpdate = 0;
@@ -71,7 +94,7 @@
   // Both managers expose the same native callback ABI. Only these commands ever reach it.
   function run(args) {
     const token = args.join(" ");
-    const valid = /^(?:status|restore|forget|cancel|(?:queue )?(?:current [1-9][0-9]{0,4}|watts [1-9][0-9]{0,2}(?: [1-9][0-9]{0,2})?)|thermal (?:off|custom \d\d \d\d \d\d \d\d))$/;
+    const valid = /^(?:status|restore|forget|cancel|(?:queue |now (?:oplus|mca|qti|sic) )?(?:current [1-9][0-9]{0,4}|watts [1-9][0-9]{0,2}(?: [1-9][0-9]{0,2})?)|thermal (?:off|custom \d\d \d\d \d\d \d\d))$/;
     if (!valid.test(token)) return Promise.reject("invalid");
     const command = "sh /data/adb/modules/chargetune/ctl.sh " + token;
     return new Promise((resolve, reject) => {
@@ -116,7 +139,7 @@
     if (!model) return {watts:0, current:0};
     return {
       watts: integer(model.max_w, 1, 120) && (model.driver === "oplus" || voltage(model)) ? model.max_w : 0,
-      current: currentDriver() && integer(model.max_ma, 1, isMca() ? 15000 : 3000) ? model.max_ma : 0,
+      current: currentDriver() && integer(model.max_ma, 1, model.driver === "qti" ? 3000 : 30000) ? model.max_ma : 0,
     };
   }
   const validTemp = d => integer(d?.temp, -500, 1000);
@@ -127,7 +150,8 @@
   const targetLabel = () => amount + " " + unit();
   const isOplus = () => model?.driver === "oplus";
   const isMca = () => model?.driver === "mca";
-  const currentDriver = () => isMca() || model?.driver === "qti";
+  const currentDriver = () => isMca() || model?.driver === "qti" || model?.driver === "sic";
+  const instant = () => model?.instant === 1 && model.status === "Charging" && writable();
   const minimum = () => (mode === "current" ? model?.min_ma : model?.min_w) || 1;
   const hasDriver = () => isOplus() || currentDriver();
   const hasThermal = () => model && Object.hasOwn(planNames, model.thermal);
@@ -166,7 +190,7 @@
     if (kind === "setPlan" && eclipseBlocks()) throw "eclipse";
     if (kind === "setPlan" && canThermal() && validPlan(readPlan())) return ["thermal", "custom", ...readPlan()];
     if (kind === "apply" && writable() && !unplugged() && integer(amount,minimum(),limits()[mode])) {
-      const prefix = deferPower() ? ["queue"] : [];
+      const prefix = deferPower() ? ["queue"] : instant() ? ["now", model.driver] : [];
       if (mode === "current" && currentDriver()) return [...prefix,"current", amount];
       if (mode === "watts" && isOplus() && integer(ratio,1,100)) return [...prefix,"watts", amount, ratio];
       if (mode === "watts" && currentDriver() && voltage(model)) return [...prefix,"watts", amount];
@@ -297,7 +321,7 @@
     }
     if (currentDriver() && mode === "watts" && !integer(target,1,bound)) {
       const currentLimit = manual ? model.base_ma : model.enabled === 1 ? model.ma : null;
-      if (voltage(model) && integer(currentLimit,1,isMca()?15000:3000)) {
+      if (voltage(model) && integer(currentLimit,1,model.driver==="qti"?3000:30000)) {
         target = clamp(Math.round(currentLimit * voltage(model) / 1000),1,bound);
       }
     }
@@ -306,7 +330,7 @@
   }
   function updatePresetButtons(bound) {
     const group = byId("presets");
-    const choices = isMca() ? (mode === "current" ? [1500,5000,9000] : [15,30,45])
+    const choices = isMca() || model.driver === "sic" ? (mode === "current" ? [1500,5000,9000] : [15,30,45])
       : mode === "current" ? [500,1000,1500,2000,2500,3000]
       : isOplus() ? [10,15,30,50] : [3,5,8,10,12,15,20];
     let values = choices.filter(p => p>=minimum() && p<=bound);
@@ -321,7 +345,7 @@
         button.type = "button";
         button.value = v;
         button.textContent = v+" "+unit();
-        button.onclick = () => changeAmount(v);
+        button.onclick = () => stepTo(v);
         group.appendChild(button);
       });
     }
@@ -355,24 +379,23 @@
       let estimate = "";
       if (isMca()) {
         const limit = mode === "watts" ? Math.floor(amount * 1e9 / model.uv) : amount;
-        const step = model.rows.findIndex(ma => ma <= limit);
-        estimate = step < 0 ? "没有合适的档位" : "预计第 "+(step+1)+" 档 · 快充列 "+model.rows[step]+" mA。按本机有线表向下选档。";
+        const step = model.rows.findIndex(ma => ma <= limit && ma <= model.max_ma);
+        const ma = model.rows[step];
+        estimate = step < 0 ? "没有合适的档位" : "预计第 "+(step+1)+" 档 · "+ma+" mA"+
+          (mode === "watts" ? " ≈ "+Math.floor(ma * model.uv / 1e8) / 10+" W" : "");
       } else if (mode==="watts" && voltage(model)) {
-        const ma = Math.floor(amount*1000/voltage(model));
-        estimate = "按当前电压换算，约 "+ma+" mA。电压变化时实际功率也会变化。";
+        const ma = Math.min(model.max_ma, Math.floor(amount * 1e9 / model.uv));
+        estimate = model.driver === "sic" ? "预计上限 "+ma+" mA ≈ "+Math.floor(ma * model.uv / 1e8) / 10+" W" : "约 "+ma+" mA";
       } else {
-        estimate = "电流上限 "+bound+" mA。"+(limits().watts ? "按驱动电流限制调节。" : "当前无法进行瓦数换算。");
+        estimate = "电流上限 "+bound+" mA";
       }
       txt("estimate", estimate);
     }
     byId("apply").disabled = writing || unplugged() || !integer(amount,minimum(),bound) || (isOplus() && !integer(ratio,1,100));
     byId("restore").disabled = writing || !canRestore();
     txt("apply", writing ? "处理中…" : (deferPower() ? (model?.queue === "pending" ? "更新为 " : "预约 ") : "应用 ")+targetLabel());
-    txt("powerNote", deferPower() ? "未充电。设置后由手机在下次充电时应用一次，关闭本页仍有效。"
-      : unplugged() ? "电池正在放电，请连接充电器后再应用。"
-      : pausedThermal() ? "自定义档已暂停，手动功率仍可调节，重启后失效。"
-      : activeThermal() ? "手动目标重启后失效。恢复原值后，自定义档仍可限充。"
-      : "手动目标重启后失效，实际功率由系统调节。");
+    txt("powerNote", deferPower() ? "接电后生效一次" : unplugged() ? "请连接充电器"
+      : instant() ? "松手即调 · 快捷值点按生效" : pausedThermal() ? "自定义档已暂停，功率仍可调节" : "重启后恢复");
   }
 
   function drawPower() {
@@ -395,12 +418,11 @@
       const details = ["REDMI " + mcaName(model)];
       if (integer(model.mca_level,0,255)) details.push("温控档位 " + model.mca_level);
       if (integer(model.mca_ma,0,30000)) details.push("有线温控上限 " + model.mca_ma + " mA");
-      reason = details.join(" · ") + "。当前驱动未提供兼容的实时写入接口。请在 ChargeTune 应用的「调校」页导入 DTBO 调整功率曲线。"
-        + (hasCpu() ? "「温控」页可查看 CPU 限频状态。" : "");
+      reason = details.join(" · ") + "。未找到可写接口。";
     }
     else if (!hasDriver()) reason = "未检测到可用的限流或慢充接口，当前仅显示读数。";
     else if (!writable()) reason = "接口读数不完整，暂不能调节。请刷新或检查驱动权限。";
-    txt("driver",!model ? "未连接" : isOplus() ? "系统慢充" : isMca() ? "MCA 限档" : hasDriver() ? "高通限流" : mcaName(model) ? "MCA 只读" : "仅监测");
+    txt("driver",!model ? "未连接" : isOplus() ? "系统慢充" : isMca() ? "MCA 限档" : model.driver==="sic" ? "MCA 限流" : hasDriver() ? "高通限流" : mcaName(model) ? "MCA 只读" : "仅监测");
     txt("reason",reason);
     show("blocked", !!reason);
     show("forget",canForget());
@@ -428,6 +450,10 @@
       f.disabled = f.disabled || !canThermal() || (key.endsWith("cpu") && !hasCpu());
     }
   }
+  function warmRow() {
+    const index = model.rows.findIndex(v => v <= 1500 && v <= model.max_ma);
+    return index < 0 ? model.rows.length : index + 1;
+  }
   function drawPlan() {
     show("warmCpuRow",hasCpu());
     show("hotCpuRow",hasCpu());
@@ -435,8 +461,8 @@
     const p = readPlan();
     txt("warmPoint",p[0]+" °C"); txt("hotPoint",p[1]+" °C");
     txt("warmLimit",hasCpu()? p[2]+"%":"—"); txt("hotLimit",hasCpu()? p[3]+"%":"—");
-    txt("warmPower",isOplus() ? "15 W" : isMca() ? "第 13 档" : hasDriver() ? "1500 mA" : "—");
-    txt("hotPower",isOplus() ? "8 W" : isMca() ? "第 15 档" : hasDriver() ? "750 mA" : "—");
+    txt("warmPower",isOplus() ? "15 W" : isMca() ? "第 "+warmRow()+" 档" : hasDriver() ? "1500 mA" : "—");
+    txt("hotPower",isOplus() ? "8 W" : isMca() ? "第 "+model.rows.length+" 档" : hasDriver() ? "750 mA" : "—");
     byId("setPlan").disabled = writing || !canThermal() || !validPlan(p);
     byId("thermalOff").disabled = writing || !canTurnOff();
     txt("thermalOff", corruptProfile() ? "重置配置" : pendingRestore() ? "重试还原" : pausedThermal() ? "关闭自定义" : "关闭并还原");
@@ -496,13 +522,13 @@
     drawPlan();
   }
   function accept(data) {
-    if (!["oplus","qti","mca","none"].includes(data.driver)) throw "format";
+    if (!["oplus","qti","mca","sic","none"].includes(data.driver)) throw "format";
     if (data.driver === "mca") {
       data.rows = (data.mca_steps || "").split(",").map(Number);
-      if (!mcaName(data) || data.rows.length !== 15 ||
-          !data.rows.every((n,i,a) => integer(n,500,15000) && (!i || a[i-1]>n)) ||
-          data.min_ma !== data.rows[14] || !data.rows.includes(data.max_ma) ||
-          !integer(data.min_w,1,120) || !integer(data.mca_level,0,15)) throw "format";
+      if (!integer(data.rows.length,2,32) || data.rows[0] <= data.rows.at(-1) ||
+          !data.rows.every((n,i,a) => integer(n,1,30000) && (!i || a[i-1]>=n)) ||
+          data.min_ma !== data.rows.at(-1) || !data.rows.includes(data.max_ma) ||
+          !integer(data.min_w,1,120) || !integer(data.mca_level,0,data.rows.length)) throw "format";
     }
     const changed = !model || model.driver !== data.driver || model.device !== data.device;
     if (model && (changed || model.eclipse !== data.eclipse || model.paused !== data.paused || model.thermal !== data.thermal)) {
@@ -566,7 +592,7 @@
 
   function signature(kind) {
     if (!model) return "offline:"+offline;
-    const relevant = ["device","driver","family","mca_level","mca_steps","status","enabled","manual","saved","conflict","thermal","warm","hot","warm_cpu","hot_cpu",
+    const relevant = ["device","driver","family","mca_level","mca_steps","instant","status","enabled","manual","saved","conflict","thermal","warm","hot","warm_cpu","hot_cpu",
       "percent","ma","watts","base_ma","base_w","base_pct","therm_error","cpus","queue","queue_kind","queue_amount","queue_pct","queue_driver"];
     if (kind === "setPlan" || kind === "thermalOff") relevant.push("eclipse","paused");
     return relevant.map(k=>model?.[k]??"").join("|");
@@ -591,6 +617,14 @@
       if (kind === "setPlan" && eclipseBlocks()) throw "eclipse";
       if ((!reset && !available()) || previous !== signature(kind) || request.join(" ") !== command(kind).join(" ")) throw "stale";
       const response = await run(request);
+      if (request[0] === "now" && (response.driver !== request[1] ||
+          response.conflict !== 0 || response.manual !== 1 || response.saved !== 1 || response.enabled !== 1 ||
+          (request[2] === "watts" ? response.base_w !== request[3] :
+            request[1] === "mca" ? response.base_ma !== model.rows.find(n => n <= request[3] && n <= model.max_ma) :
+              response.base_ma !== request[3]) ||
+          (["sic","mca"].includes(request[1]) && (!integer(response.base_ma,1,response.max_ma) ||
+            !integer(response.ma,1,response.base_ma))) ||
+          (request[1] === "oplus" && response.base_pct !== request[4]))) throw "readback";
       if (request[0] === "queue" && (response.queue !== "pending" || response.worker !== 1 ||
           response.queue_kind !== request[1] || response.queue_amount !== request[2] ||
           (request.length === 4 && response.queue_pct !== request[3]))) throw "readback";
@@ -618,7 +652,7 @@
       thermalOff:"已关闭自定义档。",
       setPlan:pausedThermal() ? "方案已保存，自定义档已暂停。" : "已保存自定义档。",
       cancelQueue:"已清除预约，当前设置不变。",
-      apply:request[0] === "queue" ? "已预约，下次充电应用一次。" : "已应用目标，实际功率以读数为准。",
+      apply:request[0] === "queue" ? "已预约" : "目标已更新",
     };
     if (!model && !failure) failure = "操作已提交，暂时无法确认结果，请刷新。";
     indicate(result, failure || success[kind], !!failure);
@@ -683,11 +717,37 @@
   byId("drawTemp").onclick = () => selectPlot(true);
   byId("byWatts").onclick = () => changeMode("watts");
   byId("byMa").onclick = () => changeMode("current");
-  byId("target").oninput = e => changeAmount(Number(e.target.value));
-  byId("minus").onclick = () => changeAmount(amount - (mode==="watts" ? 1 : 50));
-  byId("plus").onclick = () => changeAmount(amount + (mode==="watts" ? 1 : 50));
+  let touch = null;
+  function stepTo(value) {
+    if (writing || !writable()) return;
+    changeAmount(value);
+    if (instant()) prepare("apply");
+  }
+  function beginDrag() {
+    touch ??= {state:signature("apply"), mode, live:instant()};
+  }
+  function finishDrag() {
+    const initial = touch;
+    touch = null;
+    if (!initial?.live || !instant() || writing || document.hidden) return;
+    if (initial.state !== signature("apply") || initial.mode !== mode) {
+      indicate("response",errorText("stale"),true);
+      return;
+    }
+    prepare("apply");
+  }
+  for (const slider of ["target","ratio"]) {
+    byId(slider).onpointerdown = () => { touch = null; beginDrag(); };
+    byId(slider).onpointercancel = () => { touch = null; };
+    byId(slider).onchange = finishDrag;
+    byId(slider).onblur = () => { touch = null; };
+  }
+  byId("target").oninput = e => { beginDrag(); changeAmount(Number(e.target.value)); };
+  byId("minus").onclick = () => stepTo(amount - (mode==="watts" ? 1 : 50));
+  byId("plus").onclick = () => stepTo(amount + (mode==="watts" ? 1 : 50));
   byId("ratio").oninput = e => {
     if (writing) return;
+    beginDrag();
     ratio = Number(e.target.value);
     dirty = true; indicate("response"); drawControls();
   };
@@ -696,6 +756,7 @@
   };
   byId("refresh").onclick = () => refresh(true);
   document.addEventListener("visibilitychange", () => {
+    touch = null;
     if (!document.hidden) { lastUpdate=0;refresh(); }
   });
   window.addEventListener("resize", chart);

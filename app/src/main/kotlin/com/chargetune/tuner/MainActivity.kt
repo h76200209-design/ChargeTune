@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
     private val powerRequest = androidx.compose.runtime.mutableIntStateOf(0)
     private val visible = mutableStateOf(false)
 
-    private var currentColorMode: Int = 3
+    private var currentColorMode: Int = 6
     private var lastEdgeToEdgeKey: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,8 +98,8 @@ class MainActivity : ComponentActivity() {
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val isDark = when (colorMode) {
-            2, 5 -> true
-            1, 4 -> false
+            2, 5, 8 -> true
+            1, 4, 7 -> false
             else -> systemDark
         }
         val key = (colorMode shl 1) or if (systemDark) 1 else 0
@@ -118,8 +118,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun systemBarStyle(colorMode: Int): SystemBarStyle = when (colorMode) {
-        1, 4 -> SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        2, 5 -> SystemBarStyle.dark(Color.TRANSPARENT)
+        1, 4, 7 -> SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        2, 5, 8 -> SystemBarStyle.dark(Color.TRANSPARENT)
         else -> SystemBarStyle.auto(
             lightScrim = Color.TRANSPARENT,
             darkScrim = Color.TRANSPARENT,

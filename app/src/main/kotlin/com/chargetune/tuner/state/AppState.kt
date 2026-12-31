@@ -303,7 +303,7 @@ class AppState(
         private set
 
     // --- 外观与 Miuix 液态玻璃偏好 ---
-    var colorMode by mutableIntStateOf(prefs.getInt(KEY_COLOR_MODE, 3))
+    var colorMode by mutableIntStateOf(prefs.getInt(KEY_COLOR_MODE, 6).coerceIn(0, 8))
         private set
     var enableGlass by mutableStateOf(prefs.getBoolean(KEY_ENABLE_GLASS, true))
         private set
@@ -311,6 +311,21 @@ class AppState(
         private set
     var enableSquircle by mutableStateOf(prefs.getBoolean(KEY_ENABLE_SQUIRCLE, true))
         private set
+
+    internal var homeOrder by mutableStateOf(com.chargetune.tuner.core.Dashboard.order(prefs.getString("homeOrder", null)))
+        private set
+    internal var reduceMotion by mutableStateOf(prefs.getBoolean("reduceMotion", false))
+        private set
+
+    internal fun saveHomeOrder(order: List<String>) {
+        homeOrder = com.chargetune.tuner.core.Dashboard.order(order.joinToString(","))
+        prefs.edit { putString("homeOrder", homeOrder.joinToString(",")) }
+    }
+
+    internal fun setMotionReduced(reduce: Boolean) {
+        reduceMotion = reduce
+        prefs.edit { putBoolean("reduceMotion", reduce) }
+    }
 
     fun updateColorMode(mode: Int) {
         colorMode = mode
@@ -406,8 +421,8 @@ class AppState(
 
     private fun refreshEnvironment() {
         checkRoot()
-        readBatteryDetails()
         live = if (rooted) ChargeModule.probe() else null
+        readBatteryDetails()
         slowCharge = if (rooted && live == null) OplusCharge.read() else null
         updateEclipse(live)
         val qtiDevice = Build.DEVICE.lowercase() in setOf("nuwa", "odin", "annibale") ||
@@ -458,13 +473,13 @@ class AppState(
         }
     }
 
-    internal fun applyModule(action: ModuleAction) {
-        run("更新 ChargeTune 模块") {
+    internal fun applyModule(action: ModuleAction, gesture: ModuleStatus? = null) {
+        val previous = gesture ?: live
+        run(if (gesture != null) "调节中…" else "正在应用…") {
             check(rooted) { "需要 root" }
             val latest = ChargeModule.probe() ?: error("模块已移除，请刷新环境")
-            val previous = live
             live = latest
-            check(action.sameRequest(previous, latest)) {
+            check(action.sameRequest(previous, latest) && (gesture == null || gesture.canInstant && latest.canInstant)) {
                 "充电状态、预约或档位已变化，请核对后再试"
             }
             if (action is ModuleAction.Thermal) {
@@ -472,7 +487,7 @@ class AppState(
                     check(!Thermal.legacyEclipseActive()) { ECLIPSE_CONFLICT }
                 }
             }
-            val reply = ChargeModule.apply(action, latest)
+            val reply = ChargeModule.apply(action, latest, gesture != null)
             if (!reply.ok) {
                 live = ChargeModule.probe() ?: reply
                 error(reply.message)
@@ -484,9 +499,9 @@ class AppState(
                 check(!reply.workerStopped) { "模式已保存，后台服务未运行，请重新应用或关闭自定义档" }
             }
             showToast(when (action) {
-                ModuleAction.CancelQueued -> "已清除预约，当前充电设置不变"
+                ModuleAction.CancelQueued -> "已取消预约"
                 ModuleAction.Forget -> "已清除失效快照，未改写驱动"
-                ModuleAction.Restore -> "已取消手动设置，自定义档配置不变"
+                ModuleAction.Restore -> "已恢复原设置"
                 is ModuleAction.Thermal -> "自定义档已更新"
                 else -> if (latest.deferPower) {
                     val confirmed = when (action) {
@@ -495,10 +510,17 @@ class AppState(
                             reply.queuePercent == action.percent
                     }
                     check(reply.queueState == "pending" && reply.worker && confirmed) { "未确认后台预约，请核对当前状态" }
-                    "已预约 ${reply.queuedText.orEmpty()}，下次充电应用一次"
+                    "已预约 ${reply.queuedText.orEmpty()}，下次充电生效"
                 } else {
-                    check(reply.manual) { "未确认手动目标，请核对当前设置" }
-                    "模块已应用本次启动的手动目标"
+                    check(if (latest.instant) latest.driver == reply.driver && action.matchesPower(reply)
+                        else reply.manual && !reply.conflict) { "未确认目标，请核对驱动读数" }
+                    val goal = if (action is ModuleAction.Watts) "${action.value} W"
+                        else "${(action as ModuleAction.Current).ma} mA"
+                    if (reply.thermal != HeatMode.OFF && reply.stage in setOf("warm","hot","sensor"))
+                        "目标 $goal · 温控中"
+                    else if (action is ModuleAction.Watts && reply.exceedsCeiling(action.value))
+                        "目标 $goal · 当前上限 ${reply.estimateLimit(reply.ma)}"
+                    else "已设置 $goal"
                 }
             })
         }
@@ -523,6 +545,7 @@ class AppState(
                 val module = live
                 if (module != null) {
                     appendLine("ChargeTune ${module.driver} · ${module.error} · 冲突 ${module.conflict}")
+                    appendLine("MCA ${module.mcaSource ?: "—"} · ${module.mcaReason ?: "—"} · ${module.mcaSteps.size} 档 · 即调 ${module.instant}")
                     appendLine("功率预约  ${module.queueState.ifEmpty { "旧版" }}  ${module.queuedText.orEmpty()}  ${module.queueError}")
                     appendLine("自定义档 ${module.thermal?.label ?: "—"} · ${module.stage} · CPU ${module.cpus} 簇")
                     if (xiaomiDevice) appendLine("小米专属 · 定制温控 ${module.xiaomi} / ${module.eclipse} · ${module.xiaomiError} · 自定义档暂停 ${module.paused}")

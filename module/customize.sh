@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Extraction and the default file contexts are handled by the root manager.
-ui_print "- ChargeTune 1.5.0 · 实时功率与自定义档"
+ui_print "- ChargeTune 1.6.0 · 实时功率与自定义档"
 for script in ctl.sh action.sh service.sh uninstall.sh; do
     [ -f "$MODPATH/$script" ] || abort "缺少 $script，请重新选择模块压缩包"
     set_perm "$MODPATH/$script" 0 0 0755

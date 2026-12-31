@@ -1,52 +1,52 @@
 :root {
   color-scheme: light;
-  --base: #e7f3ff;
-  --ink: #102951;
-  --soft: #425f82;
-  --accent: #115dd2;
-  --active: #1063d7;
-  --mint: #047a77;
-  --muted: #4c6c90;
+  --base: #ecf5f5;
+  --ink: #10282f;
+  --soft: #445f68;
+  --accent: #006d69;
+  --active: #006960;
+  --mint: #00675e;
+  --muted: #526b74;
   --error: #ad3444;
-  --rule: #204d891c;
-  --chip: #2774e414;
-  --track: #2361cb22;
+  --rule: #12404c20;
+  --chip: #006e7116;
+  --track: #13435425;
   --highlight: #ffffffee;
   --panel: linear-gradient(125deg, #ffffffd9, #f6fbff92 53%, #f6fbffb8);
   --glint: linear-gradient(132deg, #fffffff5, #ffffff40 55%, #ffffffc9);
-  --waves: radial-gradient(95% 53% at -8% 25%, #5deaddb0, transparent),
-    radial-gradient(110% 60% at 110% 26%, #4389ecaa, transparent),
-    radial-gradient(97% 51% at 95% 73%, #b4aaffaf, transparent),
-    radial-gradient(85% 38% at 0% 93%, #42cffe8c, transparent),
-    linear-gradient(158deg, #eef8ff, #def0ff 60%, #e6edff);
+  --waves: radial-gradient(95% 53% at -8% 25%, #b6cdd67d, transparent),
+    radial-gradient(110% 60% at 110% 26%, #74ebd1aa, transparent),
+    radial-gradient(97% 51% at 95% 73%, #a7c3d599, transparent),
+    radial-gradient(85% 38% at 0% 93%, #93f1df8c, transparent),
+    linear-gradient(158deg, #f5f9f9, #dcecef 60%, #edf8f6);
   --glass-shadow: 0 8px 25px #28448a0c, inset 0 1px 0 #ffffff66;
-  --dialog: #eff7ff;
-  --chart: #215ceb;
+  --dialog: #f0f8f8;
+  --chart: #00766d;
   --border: #ffffffcf;
   --pad: clamp(14px, 4.4vw, 22px);
   --radius: 26px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --base: #0b1c3d;
-  --ink: #f2f8ff;
-  --soft: #b2c9e8;
-  --accent: #70dbff;
-  --active: #99e5ff;
+  --base: #08191d;
+  --ink: #ecfaf9;
+  --soft: #b4d1d6;
+  --accent: #75ecd6;
+  --active: #97f3dc;
   --mint: #58ebcb;
-  --muted: #aac4e9;
+  --muted: #aac6ce;
   --error: #ffb6bb;
-  --rule: #c2dbff20;
-  --chip: #65bcff1f;
-  --track: #aec5f234;
-  --highlight: #2a548b;
-  --panel: linear-gradient(125deg, #334865d6, #122747ab 49%, #132e55cf);
+  --rule: #c2e6eb24;
+  --chip: #65f3df1f;
+  --track: #aeced534;
+  --highlight: #285254;
+  --panel: linear-gradient(125deg, #263f47d6, #12292fab 49%, #122e36cf);
   --glint: linear-gradient(132deg, #d8ecff85, #d5e7ff16 55%, #e4eaff55);
-  --waves: radial-gradient(95% 53% at -8% 25%, #1299a67a, transparent),
-    radial-gradient(109% 60% at 110% 26%, #1d65e9c2, transparent),
-    radial-gradient(97% 51% at 95% 73%, #5642ad99, transparent),
-    radial-gradient(85% 38% at 0% 94%, #0d8ab380, transparent),
-    linear-gradient(158deg, #08162e, #10284c 55%, #09122d);
+  --waves: radial-gradient(95% 53% at -8% 25%, #18525e7a, transparent),
+    radial-gradient(109% 60% at 110% 26%, #087263b5, transparent),
+    radial-gradient(97% 51% at 95% 73%, #2c475b99, transparent),
+    radial-gradient(85% 38% at 0% 94%, #04635680, transparent),
+    linear-gradient(158deg, #08191f, #0d252e 55%, #09151c);
   --glass-shadow: 0 10px 28px #030a231a, inset 0 1px 0 #ffffff19;
   --dialog: #14294b;
   --chart: #92adff;
@@ -76,7 +76,7 @@ header,.row {display:flex; gap:8px; align-items:center; justify-content:space-be
 header {padding:0 2px}
 .brand {
   width:37px;height:37px;border-radius:13px;flex:none;
-  background:linear-gradient(133deg,#3aefeb 2%,#1a84f5 44%,#514ceb);
+  background:linear-gradient(133deg,#5edcbb 2%,#007976 44%,#106686);
   box-shadow:inset 0 1px 1px #ffffff96,0 4px 11px #276bd825;
 }
 h1 {font-size:23px;font-weight:750;letter-spacing:-.9px;line-height:1.1;margin-right:auto;white-space:nowrap}
@@ -85,9 +85,9 @@ button, input {font:inherit; color:inherit; touch-action:manipulation}
 button {
   border:none; border-radius:24px; padding:0; cursor:pointer;
   font-size:14px; font-weight:600; background:var(--chip); color:var(--accent);
-  min-height:40px; transition:transform 140ms ease,opacity 140ms ease;
+  min-height:40px; transition:transform 220ms cubic-bezier(.2,1.55,.42,1),opacity 140ms ease;
 }
-button:active:enabled {transform:scale(.963)}
+button:active:enabled {transform:scale(.963);transition-duration:75ms}
 button:disabled, input:disabled {cursor:default; opacity:.5}
 :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 #device {max-width:28%;font-size:12px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -120,8 +120,15 @@ section {padding:16px var(--pad)}
 .state::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .state.charging {color:var(--mint);background:#12c39520}
 .orb {width:clamp(105px,32vw,138px);aspect-ratio:1;position:relative;flex:none;display:grid;place-items:center;color:white;font-size:17px;font-weight:600}
-.orb svg {position:absolute;inset:0;filter:drop-shadow(0 8px 10px #1266d130)}
-.orb div {position:relative;text-shadow:0 1px 7px #0051ad63}
+#w span, #level span {display:inline-block}
+.orb::before {
+  content:"";position:absolute;inset:-4%;border-radius:50%;pointer-events:none;opacity:.74;
+  background:repeating-conic-gradient(var(--accent) 0 1.15deg,transparent 1.15deg 6deg);
+  -webkit-mask:radial-gradient(closest-side,transparent 93%,black 94%);
+  mask:radial-gradient(closest-side,transparent 93%,black 94%);
+}
+.orb svg {position:absolute;inset:0;filter:drop-shadow(0 8px 10px #00545a33)}
+.orb div {position:relative;text-shadow:0 1px 7px #002e3b80}
 .orb b {font-size:clamp(28px,8.6vw,37px);letter-spacing:-1px}
 .orb.live #swell {animation:tide 8s linear infinite}
 .orb.live #crest {animation:tide 10s linear infinite reverse}
@@ -139,7 +146,7 @@ section {padding:16px var(--pad)}
 #amount {font-size:34px;line-height:1.3;letter-spacing:-1px;color:var(--ink);font-weight:700}
 input[type=range] {
   --progress:0%;
-  --fill:linear-gradient(90deg,#08c7dc,#227bfa 70%,#4b68ef);
+  --fill:linear-gradient(90deg,#00666a,#219c90 70%,#46ceb0);
   -webkit-appearance:none;appearance:none;
   border:none;border-radius:20px;margin:0;
   width:100%;height:37px;background:none;
@@ -154,24 +161,35 @@ input[type=range]::-webkit-slider-thumb {
   -webkit-appearance:none;appearance:none;
   margin-top:-8px;
   width:25px;height:25px; border-radius:50%;border:3px solid white;
-  background:linear-gradient(145deg,#6ad7ff,#2463fb 80%);
-  box-shadow:0 2px 8px #0e51c457;
+  background:linear-gradient(145deg,#5fd9bc,#007674 80%);
+  box-shadow:0 2px 8px #104b5257;
 }
 input[type=range]::-moz-range-track {background:var(--track);border-radius:8px;height:9px}
 input[type=range]::-moz-range-progress {background:var(--fill);border-radius:8px;height:9px}
-input[type=range]::-moz-range-thumb {background:#2771f5;border:3px solid white;border-radius:50%;width:20px;height:20px}
+input[type=range]::-moz-range-thumb {background:#008079;border:3px solid white;border-radius:50%;width:20px;height:20px}
 .presets {display:flex;gap:6px;min-height:35px}
 .presets button {font-size:13px;min-height:35px;flex:1;white-space:nowrap;color:var(--soft)}
 .presets [aria-pressed=true] {background:var(--highlight);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .ratio {margin:5px 0; color:var(--soft);font-size:13px;white-space:nowrap}
 .ratio output {min-width:40px;text-align:right;font-size:14px;color:var(--ink);font-weight:600}
 #ratio {min-width:0}
+#target::-webkit-slider-runnable-track {
+  height:21px; border-radius:16px;
+  background:repeating-linear-gradient(90deg,transparent 0 11px,#ffffff99 11px 12px) left center no-repeat,
+    var(--fill) no-repeat,var(--track);
+  background-size:100% 39%,var(--progress) 100%,100%;
+}
+#target::-webkit-slider-thumb {
+  width:30px;height:30px;margin-top:-4.5px;
+  background:repeating-linear-gradient(90deg,#4b9090 0 1.5px, transparent 1.5px 4px) center/9.5px 9px no-repeat,#faffff;
+  box-shadow:0 1px 5px #102e3b30,inset 0 0 0 1px #19706724;
+}
 #ratio::-webkit-slider-runnable-track {height:6px}
 #ratio::-webkit-slider-thumb {width:21px;height:21px;margin-top:-7.5px}
 #estimate {margin:13px 0}
 .actions {display:grid;grid-template-columns:1fr 1.3fr;gap:10px;margin-top:5px}
 .actions button,#forget {min-height:45px;padding:6px 10px;font-size:15px}
-.primary {background:linear-gradient(110deg,#0a78ec,#4659f1);color:white;box-shadow:0 5px 12px #226ce22a}
+.primary {background:linear-gradient(110deg,#00716b,#106988);color:white;box-shadow:0 5px 12px #115e622a}
 .secondary {color:var(--accent)}
 .note {text-align:center;font-size:12px;margin:9px auto 0}
 #reason {margin-top:9px}
@@ -235,5 +253,5 @@ dialog p {font-size:14px;margin:10px 0 18px}
 }
 @media(prefers-reduced-motion:reduce) {
   .orb.live :is(#swell,#crest) {animation:none}
-  button {transition:none}
+  button,button:active:enabled {transition:none;transform:none}
 }

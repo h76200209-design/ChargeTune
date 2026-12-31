@@ -21,7 +21,7 @@ try {
     $files = @((Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs').FullName)
     $files += @((Get-ChildItem -LiteralPath "$PSScriptRoot\offline" -File -Filter '*.cs').FullName)
     $common = $refs + @('/resource:Live.xaml,ChargeTune.Live.xaml','/win32manifest:app.manifest',"/win32icon:$out\ChargeTune.ico")
-    $bin = "$out\ChargeTune-1.5.0.exe"
+    $bin = "$out\ChargeTune-1.6.0.exe"
     Invoke-ChargeTuneCompiler ($common + @('/target:winexe','/main:ChargeTune.Program',"/out:$bin") + $files)
     if ($Test) {
         $testDir = "$out\tests"

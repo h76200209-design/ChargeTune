@@ -17,8 +17,8 @@ namespace ChargeTune
     /// <summary>Offline-only editor. It never accesses an attached device or executes a file.</summary>
     public sealed class OfflineView : UserControl
     {
-        private static readonly Brush Ink = Paint("#102951"), Muted = Paint("#486687"),
-            Blue = Paint("#165DCD"), Amber = Paint("#9B4B11"), Green = Paint("#00746F");
+        private static readonly Brush Ink = Paint("#10282F"), Muted = Paint("#526B74"),
+            Blue = Paint("#006C68"), Amber = Paint("#9B4B11"), Green = Paint("#00746F");
         private readonly DockPanel layout = new DockPanel();
         private readonly Grid workspace = new Grid();
         private readonly TextBlock status = Label("从电脑读取 DTBO 分区文件，修改后另存副本。", 13, Muted);
@@ -97,7 +97,7 @@ namespace ChargeTune
     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Frame' Property='Opacity' Value='0.8'/></Trigger>
     <Trigger Property='IsPressed' Value='True'><Setter TargetName='Frame' Property='Opacity' Value='0.6'/></Trigger>
     <Trigger Property='IsEnabled' Value='False'><Setter TargetName='Frame' Property='Opacity' Value='0.38'/></Trigger>
-    <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Frame' Property='BorderBrush' Value='#1436B4'/></Trigger>
+    <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Frame' Property='BorderBrush' Value='#006F74'/></Trigger>
   </ControlTemplate.Triggers>
 </ControlTemplate>";
 
@@ -106,9 +106,9 @@ namespace ChargeTune
             var btn = new Button {
                 Content = text, MinHeight = 38, Cursor = Cursors.Hand,
                 Background = primary ? (Brush)new LinearGradientBrush(Color.FromRgb(9,123,244), Color.FromRgb(67,84,234), 18)
-                    : Paint("#CAEBF4FF"),
+                    : Paint("#CAEEF9F8"),
                 Foreground = primary ? Brushes.White : Blue, FontWeight = FontWeights.SemiBold,
-                BorderBrush = primary ? Paint("#75FFFFFF") : Paint("#38266AEC"), FontSize = 14,
+                BorderBrush = primary ? Paint("#75FFFFFF") : Paint("#37037573"), FontSize = 14,
                 Template = (ControlTemplate)XamlReader.Parse(ButtonSkin)
             };
             btn.Click += action;
@@ -134,7 +134,7 @@ namespace ChargeTune
 
         private static Border Divider()
         {
-            return new Border { Height = 1, Margin = new Thickness(0, 12, 0, 12), Background = Paint("#16235B91") };
+            return new Border { Height = 1, Margin = new Thickness(0, 12, 0, 12), Background = Paint("#16244453") };
         }
 
         private void Column(double share, UIElement child)
@@ -184,7 +184,7 @@ namespace ChargeTune
                 new[]{"真我 GT7 Pro","24600 / 24671 / 24670","9 个温区"}
             })
             {
-                side.Children.Add(new Border {Height=1, Margin=new Thickness(0,8,0,8),Background=Paint("#16235B91")});
+                side.Children.Add(new Border {Height=1, Margin=new Thickness(0,8,0,8),Background=Paint("#16244453")});
                 var row = new DockPanel { Background=Brushes.Transparent };
                 var open=ActionButton(model[2]+"  ›",false,Browse);
                 open.Tag=model[1].Split(' ')[0];
@@ -453,11 +453,11 @@ namespace ChargeTune
             };
             AutomationProperties.SetName(input, key + " (" + unit + ")");
             var border = new Border {
-                Width = 82, Height = 36, Background = Paint("#CEFFFFFF"), BorderBrush = Paint("#463060AD"),
+                Width = 82, Height = 36, Background = Paint("#CEFFFFFF"), BorderBrush = Paint("#46367275"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = input
             };
             input.GotKeyboardFocus += delegate { border.BorderBrush = Blue; };
-            input.LostKeyboardFocus += delegate { border.BorderBrush = Paint("#463060AD"); };
+            input.LostKeyboardFocus += delegate { border.BorderBrush = Paint("#46367275"); };
             input.TextChanged += delegate { InvalidatePreview(); };
             inputs.Add(key, input);
             Attach(row, border, Dock.Right);

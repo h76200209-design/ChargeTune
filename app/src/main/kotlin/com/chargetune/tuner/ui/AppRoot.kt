@@ -79,19 +79,31 @@ private sealed interface ConfirmAction {
  */
 @Composable
 fun AppRoot(app: AppState, powerRequest: Int = 0) {
-    val pagerState = rememberPagerState(initialPage = if (powerRequest > 0) 1 else 0, pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
     val chargeScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val powerScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    var batteryTools by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(powerRequest) {
         if (powerRequest > 0) {
-            pagerState.scrollToPage(1)
-            chargeScroll.requestScrollToItem(0)
+            batteryTools = false
+            // A shortcut should still reveal the control when the chart was moved above it.
+            powerScroll.requestScrollToItem(if (app.homeOrder.lastOrNull() == "live") 2 + app.homeOrder.lastIndex else 0)
+            pagerState.scrollToPage(0)
         }
     }
     val scope = rememberCoroutineScope()
     val isDark = isAppDarkTheme(app.colorMode)
 
-    val navBackdrop = rememberAppBackdrop(app.enableGlass)
-    val overlayBackdrop = rememberAppBackdrop(app.enableGlass)
+    // Present a complete, interactive first frame before compiling optional GPU effects.
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        ready = true
+    }
+    val glass = ready && app.enableGlass
+    val navBackdrop = rememberAppBackdrop(glass)
+    val overlayBackdrop = rememberAppBackdrop(glass)
 
     var pendingConfirm by remember { mutableStateOf<ConfirmAction?>(null) }
 
@@ -101,11 +113,11 @@ fun AppRoot(app: AppState, powerRequest: Int = 0) {
         listOf(
             GlassNavigationItem(
                 icon = MiuixIcons.Symbol.DigitalStatistics.toImageVector(),
-                label = "概览",
+                label = "功率",
             ),
             GlassNavigationItem(
                 icon = MiuixIcons.Symbol.BatteryNew100Charging.toImageVector(),
-                label = "调校",
+                label = "镜像",
             ),
             GlassNavigationItem(
                 icon = MiuixIcons.Symbol.CoolingFan.toImageVector(),
@@ -132,7 +144,11 @@ fun AppRoot(app: AppState, powerRequest: Int = 0) {
                 contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                 bottomBar = {
                     val onSelectPage: (Int) -> Unit = { target ->
-                        scope.launch { pagerState.springAnimateToPage(target) }
+                        if (target == 0) {
+                            batteryTools = false
+                            powerScroll.requestScrollToItem(0)
+                        }
+                        scope.launch { if (app.reduceMotion) pagerState.scrollToPage(target) else pagerState.springAnimateToPage(target) }
                     }
                     if (app.floatingBarStyle == 0) {
                         GlassNavigationBar(
@@ -196,7 +212,7 @@ fun AppRoot(app: AppState, powerRequest: Int = 0) {
                         .fillMaxSize()
                         .then(if (navBackdrop != null) Modifier.layerBackdrop(navBackdrop) else Modifier),
                 ) {
-                    LiquidScene(app) {
+                    LiquidScene(app, ready, { pagerState.currentPage + pagerState.currentPageOffsetFraction }) {
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier
@@ -204,11 +220,9 @@ fun AppRoot(app: AppState, powerRequest: Int = 0) {
                                 .imePadding(),
                         ) { page ->
                             when (page) {
-                                0 -> HomePage(app, bottomInsetPadding, overlayBackdrop) { tab ->
-                                    scope.launch {
-                                        if (tab == 1) chargeScroll.requestScrollToItem(0)
-                                        pagerState.springAnimateToPage(tab)
-                                    }
+                                0 -> HomePage(app, bottomInsetPadding, overlayBackdrop, powerScroll, batteryTools, powerRequest) {
+                                    batteryTools = it
+                                    powerScroll.requestScrollToItem(0)
                                 }
                                 1 -> ChargePage(
                                     app = app,

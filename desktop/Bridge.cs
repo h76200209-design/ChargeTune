@@ -36,6 +36,8 @@ namespace ChargeTune
         internal string Driver, Model, Status, Error;
         internal string Queue, QueueKind;
         internal int? QueueAmount, QueuePercent;
+        internal bool Instant;
+        internal bool CanInstant { get { return Instant && Status=="充电中" && CanControl && !Conflict; } }
         internal bool SupportsQueue { get { return Queue=="pending" || Queue=="failed" || Queue=="idle"; } }
         internal bool HasQueue { get { return Queue=="pending" || Queue=="failed"; } }
         internal bool DeferPower { get { return SupportsQueue && Status!="充电中"; } }
@@ -58,7 +60,8 @@ namespace ChargeTune
                 QueueKind==other.QueueKind && QueueAmount==other.QueueAmount && QueuePercent==other.QueuePercent &&
                 BaseWatts==other.BaseWatts && BaseMilliAmps==other.BaseMilliAmps &&
                 BasePercent==other.BasePercent && MaxWatts==other.MaxWatts &&
-                MaxMilliAmps==other.MaxMilliAmps && McaLevel==other.McaLevel;
+                MaxMilliAmps==other.MaxMilliAmps && McaLevel==other.McaLevel &&
+                Instant==other.Instant && Status==other.Status && McaSteps.SequenceEqual(other.McaSteps);
         }
         internal bool Saved, Conflict, Enabled, Ok, CanControl, Manual, Worker;
         internal int? Level, MilliAmps, Watts, Percent, BaseWatts, BaseMilliAmps, BasePercent;
@@ -94,7 +97,7 @@ namespace ChargeTune
         internal bool McaMonitor { get { return Driver=="none" && (Family=="k90" || Family=="k90ultra"); } }
         internal int Warm, Hot, WarmCpu, HotCpu, Cpus;
         internal int MaxWatts, MaxMilliAmps, MinWatts, MinMilliAmps;
-        internal bool CurrentDriver { get { return Driver == "qti" || Driver == "mca"; } }
+        internal bool CurrentDriver { get { return Driver == "qti" || Driver == "mca" || Driver == "sic"; } }
         internal int[] McaSteps = new int[0];
         internal double? Voltage, Current, Temperature;
         internal double? Power { get { return Math.Abs(Current ?? 0) * (Current.HasValue ? Voltage : null); } }
@@ -160,6 +163,7 @@ namespace ChargeTune
             r.Ok = ok == 1;
             r.Error = Get(data,"error");
             r.Driver = Get(data,"driver");
+            r.Instant = Get(data,"instant")=="1";
             if (r.Ok && !r.CurrentDriver && r.Driver != "oplus" && r.Driver != "none")
                 throw new InvalidDataException("尚不支持该手机模块版本。");
             r.Model = Get(data,"device");
@@ -182,7 +186,7 @@ namespace ChargeTune
             if(r.Queue=="pending")
             {
                 r.QueueKind=Get(data,"queue_kind");
-                r.QueueAmount=Number(data,"queue_amount",1,r.QueueKind=="current"?15000:120);
+                r.QueueAmount=Number(data,"queue_amount",1,r.QueueKind=="current"?30000:120);
                 r.QueuePercent=Number(data,"queue_pct",1,100);
                 if(!r.QueueAmount.HasValue || (r.QueueKind!="watts" && r.QueueKind!="current"))
                     throw new InvalidDataException("手机预约参数损坏，请在手机上清除预约。");
@@ -210,14 +214,14 @@ namespace ChargeTune
             r.Cpus = Number(data,"cpus",0,128) ?? 0;
             r.Worker = Number(data,"worker",0,1) == 1;
             r.BaseWatts = Number(data,"base_w",1,120);
-            r.BaseMilliAmps = Number(data,"base_ma",1,r.Driver=="mca"?15000:3000);
+            r.BaseMilliAmps = Number(data,"base_ma",1,r.Driver=="qti"?3000:30000);
             r.BasePercent = Number(data,"base_pct",1,100);
             r.Watts = Number(data,"watts",1,65534);
             r.Percent = Number(data,"percent",1,100);
             r.MilliAmps = Number(data,"ma",1,30000);
             r.MaxWatts = Number(data,"max_w",0,120) ?? 0;
-            r.MaxMilliAmps = r.CurrentDriver ? Number(data,"max_ma",0,r.Driver=="mca"?15000:3000) ?? 0 : 0;
-            r.MinMilliAmps = Number(data,"min_ma",1,15000) ?? 1;
+            r.MaxMilliAmps = r.CurrentDriver ? Number(data,"max_ma",0,r.Driver=="qti"?3000:30000) ?? 0 : 0;
+            r.MinMilliAmps = Number(data,"min_ma",1,30000) ?? 1;
             r.MinWatts = Number(data,"min_w",1,120) ?? 1;
             if(r.Driver=="mca")
             {
@@ -225,10 +229,10 @@ namespace ChargeTune
                     int v;
                     return int.TryParse(s,NumberStyles.None,CultureInfo.InvariantCulture,out v)?v:0;
                 }).ToArray();
-                if ((r.Family!="k90" && r.Family!="k90ultra") || r.McaSteps.Length!=15 ||
-                    r.McaSteps.Any(n=>n<500 || n>15000) || r.MinMilliAmps!=r.McaSteps.Last() ||
-                    !r.McaSteps.Contains(r.MaxMilliAmps) || !r.McaLevel.HasValue || r.McaLevel>15 ||
-                    r.McaSteps.Zip(r.McaSteps.Skip(1),(a,b)=>a<=b).Any(b=>b))
+                if (r.McaSteps.Length<2 || r.McaSteps.Length>32 || r.McaSteps.First()<=r.McaSteps.Last() ||
+                    r.McaSteps.Any(n=>n<1 || n>30000) || r.MinMilliAmps!=r.McaSteps.Last() ||
+                    !r.McaSteps.Contains(r.MaxMilliAmps) || !r.McaLevel.HasValue || r.McaLevel>r.McaSteps.Length ||
+                    r.McaSteps.Zip(r.McaSteps.Skip(1),(a,b)=>a<b).Any(b=>b))
                     throw new InvalidDataException("MCA 有线限流表无效。");
             }
             r.CanControl = r.Ok && saved.HasValue && conflict.HasValue && enabled.HasValue &&
@@ -241,7 +245,7 @@ namespace ChargeTune
             if (!CanControl || Conflict) throw new InvalidOperationException("当前不可调节，请重新读取手机状态。");
             if (target < (useCurrent ? MinMilliAmps : MinWatts) || target > (useCurrent ? MaxMilliAmps : MaxWatts))
                 throw new ArgumentOutOfRangeException("target","目标超出系统允许范围。");
-            var prefix=DeferPower?"queue ":"";
+            var prefix=DeferPower?"queue ":CanInstant?"now "+Driver+" ":"";
             if (useCurrent) return prefix + "current " + target;
             if (CurrentDriver) return prefix + "watts " + target;
             if (percent < 1 || percent > 100) throw new ArgumentOutOfRangeException("percent");
@@ -278,7 +282,7 @@ namespace ChargeTune
     {
         const string Module = "sh /data/adb/modules/chargetune/ctl.sh";
         static readonly Regex Serial = new Regex(@"^[a-zA-Z0-9_:\.\[\]%][a-zA-Z0-9_:\.\[\]%\-]{0,191}\z",RegexOptions.CultureInvariant);
-        static readonly Regex Command = new Regex(@"^(status|restore|forget|cancel|(?:queue )?(?:watts [1-9][0-9]{0,2}( [1-9][0-9]{0,2})?|current [1-9][0-9]{0,4})|thermal (off|custom( [0-9]{2}){4}))\z",RegexOptions.CultureInvariant);
+        static readonly Regex Command = new Regex(@"^(status|restore|forget|cancel|(?:queue |now (?:qti|mca|oplus|sic) )?(?:watts [1-9][0-9]{0,2}( [1-9][0-9]{0,2})?|current [1-9][0-9]{0,4})|thermal (off|custom( [0-9]{2}){4}))\z",RegexOptions.CultureInvariant);
         internal readonly string Binary;
 
         internal Bridge(string path) { Binary = path; }

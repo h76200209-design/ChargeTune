@@ -74,24 +74,10 @@ fun ChargePage(
     onRequestRollbackConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LiquidPage("充电调校", bottomInsetPadding, modifier, scroll = scroll, actions = {
+    var devices by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LiquidPage("镜像工具", bottomInsetPadding, modifier, scroll = scroll, actions = {
         PillAction("刷新", !app.busy) { app.init() }
     }) {
-        val live = app.live
-        if (live != null && app.rooted) {
-            item(key = "module_charge") { ModuleChargeCard(app, live) }
-        } else if (app.qtiLimit != null && app.rooted) {
-            item(key = "qti_limit") {
-                SmallTitle(text = "系统限流")
-                QtiChargeCard(app)
-            }
-        }
-        if (live == null && app.oplusDevice && app.rooted) {
-            item(key = "slow_charge") {
-                SmallTitle(text = "系统慢充")
-                SlowChargeCard(app)
-            }
-        }
         // 设备与 Root 状态卡片
         item(key = "root_or_device") {
             if (!app.rooted) {
@@ -107,8 +93,12 @@ fun ChargePage(
         }
         if (app.imgPath.isBlank()) {
             item(key = "compatibility") {
-                SectionCard {
-                    CardTitle("镜像支持范围")
+                SectionCard(expand = true) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        CardTitle("支持机型", Modifier.weight(1f))
+                        PillAction(if (devices) "收起" else "查看", true) { devices = !devices }
+                    }
+                    if (!devices) return@SectionCard
                     Spacer(Modifier.height(14.dp))
                     DeviceRow("红米 K90", "annibale · P11", "ATL / LWN")
                     DeviceRow("红米 K90 Ultra · 至尊版", "warsaw · P12X", "ATL / COSLIGHT")
@@ -116,7 +106,7 @@ fun ChargePage(
                     DeviceRow("小米 MIX 4", "odin", "四档热限流")
                     DeviceRow("一加 Ace 6 至尊版", "25815", "11 个温区")
                     DeviceRow("真我 GT7 Pro", "24600 / 24671 / 24670", "9 个温区")
-                    Caption("根据镜像内的主板、电芯和策略表自动识别。保留原版 MCA 入口，带厂商签名的载荷修改后需重新签名。")
+                    Caption("签名镜像修改后需重新签名。")
                 }
             }
         }
@@ -215,44 +205,17 @@ private fun RootMissingCard(app: AppState) {
 
 @Composable
 private fun DeviceInfoCard(app: AppState) {
+    var detail by remember { mutableStateOf(false) }
     SectionCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "设备信息",
-                style = MiuixTheme.textStyles.headline1,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusBadgeChip(
-                    text = "root 已授权",
-                    accentColor = ChargeTuneColors.SuccessGreen,
-                )
-                StatusBadgeChip(
-                    text = if (app.hasSlot) "dtbo_${app.activeSlot}" else "未确认槽位",
-                    accentColor = ChargeTuneColors.OceanBlue,
-                )
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CardTitle(android.os.Build.MODEL, Modifier.weight(1f))
+            PillAction(if (detail) "收起" else if (app.hasSlot) "dtbo_${app.activeSlot}" else "设备信息", true) { detail = !detail }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = app.deviceInfo.ifBlank { "读取中…" },
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = (if (app.hasSlot) "当前槽位 dtbo_${app.activeSlot}" else "无法确认当前分区，仅支持离线编辑") + if (app.slots.isNotEmpty()) {
-                "  ·  " + app.slots.joinToString(" / ") { "${it.name} (${formatBytes(it.size)})" }
-            } else {
-                ""
-            },
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
+        if (detail) {
+            Caption(app.deviceInfo.ifBlank { "读取中…" })
+            Caption(if (app.slots.isEmpty()) "未确认分区，仅支持离线编辑"
+                else app.slots.joinToString(" / ") { "${it.name} · ${formatBytes(it.size)}" })
+        }
     }
 }
 
@@ -264,36 +227,21 @@ private fun BackupCard(app: AppState) {
     SectionCard {
         Text(
             text = when {
-                app.imported -> "当前为离线镜像，可导出修改结果。不会写入本机分区。"
-                app.hasSlot -> "本机备份存放在 /data/adb/chargetune。导入的外部文件只能离线编辑。"
-                else -> "选择 DTBO 分区的 .img 文件，自动识别机型和可修改的充电策略。"
+                app.imported -> "离线镜像 · 仅可导出"
+                app.hasSlot -> "外部镜像仅支持离线编辑"
+                else -> "选择 .img 自动识别机型"
             },
             style = MiuixTheme.textStyles.body2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
         app.backup?.takeUnless { app.imported }?.let { b ->
             Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MiuixTheme.colorScheme.surface)
-                    .padding(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "同版本首次备份  ${b.path}",
-                        style = MiuixTheme.textStyles.footnote1,
-                        fontFamily = FontFamily.Monospace,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "大小：${b.size} 字节",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = ChargeTuneColors.SuccessGreen,
-                    )
-                }
+            var details by remember(b.path) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Caption("首次备份 · ${formatBytes(b.size)}", Modifier.weight(1f))
+                PillAction(if (details) "收起" else "路径", true) { details = !details }
             }
+            if (details) Caption(b.path)
         }
         Spacer(Modifier.height(14.dp))
         PillAction(

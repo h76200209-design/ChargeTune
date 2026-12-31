@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -23,7 +24,6 @@ import com.chargetune.tuner.ui.components.*
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -41,171 +41,229 @@ private fun ModuleProblem(app: AppState, message: String) {
 }
 
 @Composable
-internal fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
-    SectionCard {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun LivePower(app: AppState) {
+    val live = app.live
+    when {
+        !app.rooted -> SectionCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    CardTitle("实时调功率")
+                    Caption(if (app.busy) "检测中…" else "需 root 权限")
+                }
+                PillAction("授权 root", !app.busy, primary = true) { app.requestRoot() }
+            }
+        }
+        live != null -> ModuleChargeCard(app, live)
+        app.qtiLimit != null -> QtiChargeCard(app)
+        app.slowCharge != null -> SlowChargeCard(app)
+        else -> SectionCard {
+            ModuleHeading("实时调功率", "未连接")
+            Spacer(Modifier.height(8.dp))
+            ModuleProblem(app, "请安装并启用 ChargeTune 模块，重启后重试。")
+        }
+    }
+}
+
+@Composable
+private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
+    SectionCard(insideMargin = PaddingValues(horizontal=18.dp,vertical=13.dp), refract = true, expand = true) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             val mca = live.driver == ChargeDriver.MCA
-            val qti = live.currentControl
-            ModuleHeading("实时调功率", when {
-                live.conflict -> "系统已接管"
-                !live.ok -> "模块未就绪"
-                mca -> "小米 MCA 限档"
-                qti -> "高通限流"
-                live.driver == ChargeDriver.OPLUS -> "OPlus 慢充"
-                else -> "仅监测"
-            })
+            val currentDriver = live.currentControl
+            val ready = !app.busy
+            val instant = live.canInstant
+            val blocked = when {
+                live.conflict -> "设置已变更"
+                !live.ok -> "未就绪"
+                !live.canSet -> "接口不可用"
+                else -> null
+            }
+            if (blocked != null) ModuleHeading("实时调功率", blocked)
             live.queueNote?.let { note ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Caption(note, Modifier.weight(1f))
-                    PillAction(if (live.queueState == "pending") "取消预约" else "清除记录",
-                        !app.busy && live.ok) {
+                    Caption(if (live.queueState == "pending" && live.worker) "已预约  ${live.queuedText ?: "—"}" else note,
+                        Modifier.weight(1f))
+                    PillAction(if (live.queueState == "pending") "取消预约" else "清除记录", ready && live.ok) {
                         app.applyModule(ModuleAction.CancelQueued)
                     }
                 }
             }
             if (live.conflict) {
-                Caption("驱动值已被系统或其他工具改动。清除旧快照会保留当前驱动值，之后无法用此快照恢复。")
-                PillAction("清除失效快照", !app.busy, Modifier.fillMaxWidth()) {
-                    app.applyModule(ModuleAction.Forget)
-                }
+                Caption("其他程序已接管。清除快照后将保留当前设置。")
+                PillAction("清除失效快照", ready, Modifier.fillMaxWidth()) { app.applyModule(ModuleAction.Forget) }
                 return@Column
             }
             if (!live.ok) {
                 ModuleProblem(app, live.message)
                 return@Column
             }
-            if (live.driver == ChargeDriver.NONE) {
-                if (live.family != null) {
-                    val model = if (live.family == "k90ultra") "K90 Ultra" else "K90"
-                    CardTitle("红米 $model · Xiaomi MCA")
-                    val limit = live.mcaMa?.let { "$it mA" }
-                    val level = live.mcaLevel?.let { "档位 $it" }
-                    if (limit != null || level != null) {
-                        InfoLine("有线温控", listOfNotNull(limit, level).joinToString(" · "))
-                        Caption("这里显示温控档位或电流上限，实际电流见概览。")
-                    }
-                    Caption(when (live.mcaReason) {
-                        "table" -> "当前固件的有线限流表无法匹配，已保留只读。可在下方导入 DTBO。"
-                        "control" -> "未确认原厂温控状态或限档接口不可写，已保留只读。"
-                        else -> "未检测到兼容的实时写入接口。可在下方导入 DTBO。"
-                    })
-                } else {
-                    Caption("ChargeTune 已连接。本机没有可调充电接口，可在温控页查看 CPU 支持情况。")
+            if (!live.canSet) {
+                Caption(when {
+                    !live.instant -> "请更新单刷模块并重启"
+                    live.mcaReason == "ambiguous" -> "检测到两份不同的限流表"
+                    live.mcaReason == "format" -> "限流表数据异常"
+                    live.mcaReason == "control" -> "系统未开放可写的限流节点"
+                    live.mcaReason == "flat" -> "各档限值相同，电流接口不可写"
+                    live.mcaReason in listOf("table", "unreadable") -> "未读到限流表，电流接口不可写"
+                    else -> "未检测到可写的充电接口"
+                })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillAction("复制诊断", ready, Modifier.weight(1f)) { app.copyDiagnostics() }
+                    PillAction("重新检测", ready, Modifier.weight(1f)) { app.init() }
                 }
                 return@Column
             }
-            val measured = app.samples.lastOrNull()?.watts?.let { String.format(Locale.ROOT, "%.1f", it) }
-            val active = when {
-                !live.enabled -> "跟随系统"
-                mca -> "第 ${live.mcaLevel} 档 · ${live.ma ?: "—"} mA"
-                qti -> "${live.ma ?: "—"} mA"
-                else -> "${live.watts ?: "—"} W · ${live.percent ?: "—"}%"
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Caption(when (live.chargeStatus) {
-                        "Discharging" -> "电池侧 · 放电"
-                        "Charging" -> "电池侧 · 充电"
-                        else -> "电池侧功率"
-                    })
-                    Text("${measured ?: "—"} W", color = Ocean.ink, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Caption("驱动当前设置")
-                    Text(active, color = Ocean.accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (mca) {
-                Caption("按本机有线快充表向下选档。档位电流为快充列标称值，实际功率看电池侧读数。")
-                live.mcaMa?.let { InfoLine("当前有线温控读数", "$it mA") }
-            }
-            if (live.manual) {
-                val base = if (qti) (live.baseW?.let { "$it W → " } ?: "") + "${live.baseMa ?: "—"} mA"
-                    else "${live.baseW ?: "—"} W · ${live.basePct ?: "—"}%"
-                Caption("手动目标  $base")
-            }
+
             val pending = live.queueAmount?.takeIf { live.queueState == "pending" }
             var preferMa by rememberSaveable(live.driver, live.queuedText, live.manual, live.baseW) {
-                mutableStateOf(live.maxW == 0 || if (pending != null) live.queueCurrent else live.manual && live.baseW == null)
+                mutableStateOf(if (pending != null) live.queueCurrent else live.manual && live.baseW == null)
             }
-            val useMa = qti && (preferMa || live.maxW == 0)
-            if (qti && live.maxW > 0) {
-                Segments("按功率", "按电流", useMa, Modifier.fillMaxWidth().clip(CircleShape)
-                    .background(Ocean.accent.copy(.09f)), large = true) { preferMa = it }
-            }
+            val useMa = currentDriver && (preferMa || live.maxW == 0)
             val minimum = if (useMa) live.minMa else live.minW
             val maximum = if (useMa) live.maxMa else live.maxW
             val unit = if (useMa) "mA" else "W"
             var watts by rememberSaveable(live.driver, live.manual, live.baseW, live.queuedText) {
-                mutableStateOf((pending?.takeUnless { live.queueCurrent } ?: live.baseW?.takeIf { live.manual && it > 0 } ?: live.watts?.takeIf { live.enabled && it > 0 }
-                    ?: minOf(when { mca -> 30; qti -> 8; else -> 15 }, live.maxW)).toString())
+                mutableStateOf((pending?.takeUnless { live.queueCurrent } ?: live.baseW?.takeIf { live.manual && it > 0 }
+                    ?: live.watts?.takeIf { live.enabled && it > 0 }
+                    ?: (when (live.driver) {
+                        ChargeDriver.MCA, ChargeDriver.SIC -> 30
+                        ChargeDriver.QTI -> 8
+                        else -> 15
+                    }).coerceIn(live.minW, maxOf(live.minW, live.maxW))).toString())
             }
             var current by rememberSaveable(live.driver, live.manual, live.baseMa, live.queuedText) {
-                mutableStateOf((pending?.takeIf { live.queueCurrent } ?: live.baseMa?.takeIf { live.manual && it > 0 } ?: live.ma?.takeIf { live.enabled && it > 0 }
-                    ?: minOf(1500, live.maxMa)).toString())
+                mutableStateOf((pending?.takeIf { live.queueCurrent } ?: live.baseMa?.takeIf { live.manual && it > 0 }
+                    ?: live.ma?.takeIf { live.enabled && it > 0 } ?: 1500.coerceIn(live.minMa, maxOf(live.minMa, live.maxMa))).toString())
             }
             var percent by rememberSaveable(live.driver, live.manual, live.basePct, live.queuedText) {
                 mutableStateOf((live.queuePercent?.takeIf { pending != null } ?: live.basePct?.takeIf { live.manual && it > 0 }
                     ?: live.percent?.takeIf { live.enabled && it > 0 } ?: 100).toString())
             }
             val text = if (useMa) current else watts
-            val change: (String) -> Unit = { if (useMa) current = it else watts = it }
             val value = text.toIntOrNull() ?: 0
             val pct = percent.toIntOrNull() ?: 0
-            if (maximum >= minimum) {
-                val label = if (useMa) "电流上限 (mA)" else "目标功率 (W)"
-                val note = when {
-                    qti && live.maxW == 0 -> "，暂无有效电压，仅支持电流"
-                    qti && !useMa -> "，按应用时的电池电压换算"
-                    else -> ""
+            val validRatio = currentDriver || pct in 1..100
+            val valid = value in minimum..maximum && validRatio
+            var fine by rememberSaveable(live.driver) { mutableStateOf(false) }
+            val change: (String) -> Unit = { if (useMa) current = it else watts = it }
+            val send: (Int, ModuleStatus?) -> Unit = { selected, touch ->
+                if (ready && selected in minimum..maximum && validRatio) {
+                    app.applyModule(if (useMa) ModuleAction.Current(selected)
+                        else ModuleAction.Watts(selected, if (currentDriver) null else pct), touch)
                 }
-                NumericField(text, change, label, "$minimum–$maximum $unit$note")
-                live.mcaPreview(value, useMa)?.let { (row, ma) ->
-                    Caption("预计选用第 $row 档 · 快充列 $ma mA")
-                }
-                if (maximum > minimum) {
-                    Slider(value.coerceIn(minimum, maximum).toFloat(), { change(it.roundToInt().toString()) },
-                        Modifier.fillMaxWidth().semantics { contentDescription = label }, !app.busy,
-                        minimum.toFloat()..maximum.toFloat(),
-                        colors = SliderDefaults.sliderColors(
-                            foregroundColor = Ocean.accent,
-                            backgroundColor = Ocean.accent.copy(alpha = .13f),
-                            thumbColor = androidx.compose.ui.graphics.Color.White,
-                        ))
-                }
-                val choices = when {
-                    useMa && mca -> listOf(1500, 5000, 9000)
-                    mca -> listOf(15, 30, 45)
-                    useMa -> listOf(750, 1500, 2500)
-                    qti -> listOf(3, 5, 8)
-                    else -> listOf(8, 15, 30)
-                }.map { it.coerceIn(minimum, maximum) }.distinct()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (choice in choices) {
-                        PillAction("$choice $unit", !app.busy, Modifier.weight(1f), primary = value == choice) {
-                            change(choice.toString())
-                        }
+            }
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Glyph(Mark.Adjust, Ocean.accent, 20.dp)
+                Spacer(Modifier.width(7.dp))
+                CardTitle(if (live.deferPower) "下次充电" else "实时调功率", Modifier.weight(1f))
+                if (currentDriver && live.maxW > 0) {
+                    Segments("W", "mA", useMa, Modifier.clip(CircleShape).background(Ocean.accent.copy(.09f))) {
+                        if (ready) preferMa = it
                     }
                 }
-                if (!qti) NumericField(percent, { percent = it }, "充电曲线比例 (%)", "1–100%，比例越低限制越强")
-            } else Caption("当前没有可设范围，请刷新驱动状态。")
-            Caption(if (live.deferPower)
-                "当前未充电，可预约一次。接电后由模块自动应用，无需保持应用打开。"
-                else "手动目标在本次启动内有效。恢复会同时取消预约，自定义档仍可限充。")
+            }
+            if (maximum < minimum) {
+                ModuleProblem(app, "当前无可用范围")
+                return@Column
+            }
+            var drag by remember(useMa, live.driver) { mutableStateOf<Pair<ModuleStatus, Int>?>(null) }
+            val previewMa = if (!useMa) live.previewWattsMa(value) else null
+            val capped = !useMa && live.exceedsCeiling(value)
+            val thermal = live.thermal != HeatMode.OFF && live.stage in listOf("warm", "hot", "sensor")
+            val applied = when {
+                !live.enabled -> "跟随系统"
+                mca -> "${live.mcaLevel} 档 · ${live.ma ?: "—"} mA"
+                currentDriver -> "${live.ma ?: "—"} mA"
+                else -> "${live.watts ?: "—"} W · ${live.percent ?: "—"}%"
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = "${text.ifEmpty { "—" }} $unit" }) {
+                        FlowNumber(text.ifEmpty { "—" }, if (text.length >= 5) 23 else 34, Ocean.accent,
+                            animate = drag == null && !fine)
+                        Text(" $unit",color=Ocean.accent,fontSize=16.sp,fontWeight=FontWeight.Medium)
+                    }
+                    Caption(when {
+                        !validRatio -> "请检查慢充比例"
+                        !valid -> "范围 $minimum–$maximum $unit"
+                        capped && (live.baseW != value || live.deferPower) -> "预计 ${live.estimateLimit(previewMa)}"
+                        capped -> "目标上限"
+                        instant -> "松手即调"
+                        live.deferPower -> "接电后生效一次"
+                        else -> "点应用生效"
+                    })
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Caption(when {
+                        thermal -> "温控限充中"
+                        !useMa && live.enabled && previewMa != null && live.ma != null ->
+                            "当前上限 ${live.estimateLimit(live.ma)}"
+                        else -> "当前上限"
+                    })
+                    Text(applied, fontSize = 15.sp, color = Ocean.ink, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (maximum > minimum) {
+                // Capture both the driver's initial state and the last integer. A release may
+                // arrive before recomposition, or after a plug/driver change during the drag.
+                Slider(value.coerceIn(minimum, maximum).toFloat(), { position ->
+                    val n = position.roundToInt().coerceIn(minimum, maximum)
+                    drag = (drag?.first ?: live) to n
+                    change(n.toString())
+                }, Modifier.fillMaxWidth()
+                    .instrumentTrack((value-minimum).toFloat()/(maximum-minimum),drag!=null,ready && validRatio)
+                    .semantics { contentDescription = if (useMa) "电流上限" else "功率上限" },
+                    ready && validRatio, minimum.toFloat()..maximum.toFloat(),
+                    onValueChangeFinished = {
+                        val end = drag
+                        drag = null
+                        if (end != null && end.first.canInstant && instant) send(end.second, end.first)
+                    },
+                    colors = SliderDefaults.sliderColors(
+                        foregroundColor = Ocean.accent, backgroundColor = Ocean.accent.copy(alpha = .13f),
+                        thumbColor = androidx.compose.ui.graphics.Color.White))
+            }
+            val choices = when {
+                useMa && live.driver != ChargeDriver.QTI -> listOf(1500, 5000, 9000)
+                useMa -> listOf(750, 1500, 2500)
+                live.driver == ChargeDriver.QTI -> listOf(3, 5, 8)
+                maximum >= 70 -> listOf(15, 30, 45, 70)
+                else -> listOf(15, 30, 45)
+            }.map { it.coerceIn(minimum, maximum) }.distinct()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (choice in choices) {
+                    PillAction("$choice $unit", ready && validRatio, Modifier.weight(1f), primary = value == choice) {
+                        change(choice.toString())
+                        if (instant) send(choice, live)
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillAction("恢复原设置", !app.busy && live.manual && live.saved, Modifier.weight(1f)) {
-                    app.applyModule(ModuleAction.Restore)
+                PillAction(if (fine) "收起" else "精调", ready, Modifier.weight(1f)) { fine = !fine }
+                if (live.manual && live.saved) {
+                    PillAction("恢复原值", ready, Modifier.weight(1f)) { app.applyModule(ModuleAction.Restore) }
                 }
-                val applyLabel = when {
-                    !live.deferPower -> "应用目标"
-                    live.queueState == "pending" -> "更新预约"
-                    else -> "下次充电应用"
+                if (!instant || fine || maximum == minimum) {
+                    PillAction(if (!live.deferPower) "应用" else if (pending != null) "更新预约" else "预约",
+                        ready && valid, Modifier.weight(1f), primary = true) { send(value, if (instant) live else null) }
                 }
-                PillAction(applyLabel, !app.busy && live.canSet && value in minimum..maximum && (qti || pct in 1..100),
-                    Modifier.weight(1f), primary = true) {
-                    app.applyModule(if (useMa) ModuleAction.Current(value) else ModuleAction.Watts(value, if (qti) null else pct))
-                }
+            }
+            if (fine) {
+                NumericField(text, { change(it.filter(Char::isDigit).take(5)) },
+                    if (useMa) "上限 (mA)" else "目标 (W)", "$minimum–$maximum $unit")
+                if (!currentDriver) NumericField(percent, { percent = it.filter(Char::isDigit).take(3) },
+                    "慢充比例 (%)", "1–100%")
+                live.mcaPreview(value, useMa)?.let { (row, ma) -> Caption("预计第 $row 档 · $ma mA") }
+                Caption(when (live.driver) {
+                    ChargeDriver.MCA -> "MCA · 本机 ${live.mcaSteps.size} 档 · 向下选档"
+                    ChargeDriver.SIC -> "MCA 电流上限 · 恢复到首次读数"
+                    ChargeDriver.QTI -> "高通限流 · 按电压换算"
+                    else -> "OPlus 慢充"
+                })
+                if (live.manual) live.baseW?.let { Caption("已设目标 $it W") }
             }
         }
     }
@@ -231,7 +289,7 @@ internal fun CustomModeCard(app: AppState, live: ModuleStatus?, expanded: Boolea
         active -> "当前 · $stage"
         else -> null
     }
-    SectionCard {
+    SectionCard(expand = true) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,9 +299,9 @@ internal fun CustomModeCard(app: AppState, live: ModuleStatus?, expanded: Boolea
             }
             val capability = when {
                 live?.ok != true || live.thermal == null -> null
-                live.cpus > 0 && live.canSet -> "按电池温度调节 CPU 频率和充电上限"
-                live.cpus > 0 -> "按电池温度调节 CPU 频率上限"
-                live.canSet -> "按电池温度调节充电上限"
+                live.cpus > 0 && live.canSet -> "CPU 与充电联动"
+                live.cpus > 0 -> "CPU 限频"
+                live.canSet -> "充电限流"
                 else -> null
             }
             Caption(when {
@@ -288,9 +346,10 @@ internal fun CustomModeCard(app: AppState, live: ModuleStatus?, expanded: Boolea
                 !live.canHeat -> Caption("未检测到可用的调节接口。")
                 else -> {
                     if (live.thermal.legacy) Caption("已载入旧版「${live.thermal.label}」参数。应用后转为自定义档。")
-                    if (live.conflict) Caption("系统已接管限充，请在调校页检查快照。")
+                    if (live.conflict) Caption("系统已接管限充，请在功率页检查快照。")
                     if (live.canSet) when (live.driver) {
-                        ChargeDriver.MCA -> Caption("温热切至第 13 档，高温切至第 15 档，保留更低的既有上限。")
+                        ChargeDriver.MCA -> Caption("温热按 1500 mA 选档，高温用最低档。")
+                        ChargeDriver.SIC -> Caption("温热 1500 mA，高温 750 mA。")
                         ChargeDriver.QTI -> Caption("温热限流 1500 mA，高温限流 750 mA。")
                         ChargeDriver.OPLUS -> Caption("温热限充 15 W，高温限充 8 W。")
                         ChargeDriver.NONE -> Unit
@@ -324,7 +383,7 @@ private fun ThermalEditor(app: AppState, live: ModuleStatus) {
         NumericField(hotCpu, { hotCpu = it }, "高温 CPU 上限 (%)", "至少 35%，不超过温热比例")
     }
     Caption("降温 2 °C 后退档。重启后仍生效，保留原厂停充温度。")
-    if (!live.hasEclipseGuard) Caption("旧版模块可能拒绝新范围内的参数，请同步升级至 1.4.3。")
+    if (!live.hasEclipseGuard) Caption("旧版模块可能拒绝新范围内的参数，请同步升级模块。")
     PillAction("应用自定义档", !app.busy && target.valid, Modifier.fillMaxWidth(), primary = true) {
         app.applyModule(ModuleAction.Thermal(HeatMode.CUSTOM, target))
     }

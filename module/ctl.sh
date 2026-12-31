@@ -187,6 +187,12 @@ main() {
     esac
     sample
     load_power
+    # Check the charging state and the selected driver under the controller lock.
+    # A release gesture must never become a delayed or different-driver write.
+    if [ "$1" = now ]; then
+        [ "$status" = Charging ] && [ "$2" = "$driver" ] || fail changed
+        case "$3" in watts|current) shift 2 ;; *) fail invalid ;; esac
+    fi
     case "$1" in
         status) [ $# -eq 1 ] || error=invalid ;;
         xiaomi)

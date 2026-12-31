@@ -66,7 +66,7 @@ namespace ChargeTune
             {
                 path=args[0];
                 var exe=Assembly.LoadFile(args[1]);
-                Assert(exe.GetName().Version.ToString()=="1.5.0.0","embedded version");
+                Assert(exe.GetName().Version.ToString()=="1.6.0.0","embedded version");
                 Assert(exe.GetManifestResourceStream("ChargeTune.Live.xaml")!=null,"XAML embedded");
                 string fake=Path.Combine(path,"MockAdb.exe");
                 Environment.SetEnvironmentVariable("CHARGETUNE_MOCK_FAULT",null);
@@ -246,6 +246,13 @@ namespace ChargeTune
                     panel.Find<Button>("Thermal").IsEnabled && !panel.Find<Button>("Apply").IsEnabled,"MCA monitor with thermal");
                 Snap("mca-live",true);
                 string wired=mca.Replace("driver=none","driver=mca")+"k90\nmca_level=0\nsaved=0\nconflict=0\nenabled=0\nmax_ma=13500\nmin_ma=500\nmin_w=3\nmax_w=55\nmca_steps=13500,11000,9000,8000,7000,6000,5000,4000,3500,3000,2500,2000,1500,1000,500";
+                var dynamicTable=Reading.Parse(wired.Substring(0,wired.IndexOf("mca_steps=")).Replace("family=k90","family=none")+
+                    "mca_steps=13500,10500,8500,6000,3500,1500,500\ninstant=1\nqueue=idle");
+                Assert(dynamicTable.CanInstant && dynamicTable.Command(false,30,0)=="now mca watts 30","other-board gesture");
+                var sic=Reading.Parse("ct=1\nok=1\ndriver=sic\nmin_ma=500\nmax_ma=10500\nmin_w=2\nmax_w=70\nuv=4000000\n"+
+                    "instant=1\nstatus=Charging\nsaved=0\nconflict=0\nenabled=1\nma=10500\nqueue=idle");
+                Assert(sic.CanInstant && sic.Command(false,30,0)=="now sic watts 30","MCA current-only gesture");
+                Reject(()=>sic.Command(true,10501,0),"SIC current above initial limit");
                 var p11=Reading.Parse(wired);
                 Assert(p11.CanControl && p11.Command(true,13500,0)=="current 13500","P11 five digit current");
                 Assert(p11.Command(false,30,0)=="watts 30","MCA watts need no OPlus percent");
@@ -254,7 +261,22 @@ namespace ChargeTune
                 panel.Render(p11,true);
                 Assert(panel.Find<TextBlock>("Driver").Text=="MCA 限档" &&
                     panel.Find<TextBlock>("Estimate").Text.Contains("档"),"MCA control and estimate");
+                var high=Reading.Parse(wired.Replace("max_w=55","max_w=70").Replace("uv=4140000","uv=4000000")+
+                    "\ninstant=1\nqueue=idle");
+                Assert(high.Command(false,70,0)=="now mca watts 70","instant 70 W request");
+                Reject(()=>high.Command(false,71,0),"reject 71 W");
+                panel.Render(high,true);
+                Assert(panel.Find<Slider>("Target").Maximum==70 &&
+                    panel.Find<RadioButton>("ByWatts").IsChecked==true,"MCA starts in watt mode");
+                panel.Find<Slider>("Target").Value=70;
+                Assert(panel.Find<TextBlock>("Estimate").Text.Contains("13500 mA") &&
+                    panel.Find<TextBlock>("Estimate").Text.Contains("54"),"MCA 70 W preview is bounded");
                 Snap("mca-adjust",true);
+                panel.Render(sic,true);
+                panel.Find<Slider>("Target").Value=70;
+                Assert(sic.Command(false,70,0)=="now sic watts 70" &&
+                    panel.Find<TextBlock>("Estimate").Text.Contains("10500 mA") &&
+                    panel.Find<TextBlock>("Estimate").Text.Contains("42"),"SIC 70 W preview is bounded");
                 string pending=wired.Replace("status=Charging","status=Discharging")+
                     "\nqueue=pending\nqueue_kind=watts\nqueue_amount=24\nworker=1";
                 var unplugged=Reading.Parse(pending);

@@ -207,4 +207,77 @@ class ChargeModuleTest {
             }
         }
     }
+
+    private val dynamic = read("driver=mca\nfamily=none\nstatus=Charging\ninstant=1\nqueue=idle\n" +
+        "uv=4000000\nmin_ma=500\nmax_ma=10500\nmin_w=2\nmax_w=42\n" +
+        "mca_level=2\nmca_steps=13000,10500,8500,7200,7200,6000,4500,2000,500")
+
+    @Test fun genericStepsAndInstantRequestFollowTheLiveTable() {
+        val action = ModuleAction.Watts(30)
+        assertTrue(dynamic.canInstant)
+        assertEquals(4 to 7200, dynamic.mcaPreview(30, false))
+        assertEquals("now mca watts 30", action.instantCommand(dynamic))
+        val unplugged = dynamic.copy(chargeStatus = "Discharging")
+        assertFalse(action.sameRequest(dynamic, unplugged))
+        assertTrue(runCatching { action.instantCommand(unplugged) }.isFailure)
+        assertEquals("queue watts 30", action.command(unplugged))
+        assertFalse(action.sameRequest(dynamic, dynamic.copy(mcaSteps = dynamic.mcaSteps.drop(1))))
+        val reply = dynamic.copy(manual = true, enabled = true, saved = true,
+            mcaLevel = 4, ma = 7200, baseMa = 7200, baseW = 30)
+        assertTrue(action.matchesPower(reply))
+        assertTrue(ModuleAction.Current(7500).matchesPower(reply))
+        assertFalse(action.matchesPower(reply.copy(baseW = 15)))
+        assertFalse(action.matchesPower(reply.copy(ma = 8500)))
+    }
+
+    @Test fun invalidRowsOrOutOfBoundsIndexNeverProduceMcaCommands() {
+        for (rows in listOf("", "8000", "8000,9000,500", "8000,xyz,500", "8000,8000", "8000,0,500")) {
+            val s = read("driver=mca\nmca_level=1\nmin_ma=500\nmax_ma=8000\nmca_steps=$rows")
+            assertTrue(s.mcaSteps.isEmpty())
+            assertFalse(s.canSet)
+        }
+        assertFalse(dynamic.copy(mcaLevel = 10).canInstant)
+        assertFalse(dynamic.copy(maxMa = 13001).canInstant)
+    }
+
+    @Test fun sicCanLimitCurrentWithoutInventingAnyLevels() {
+        val s = read("driver=sic\nstatus=Charging\ninstant=1\nqueue=idle\nmin_ma=500\nmax_ma=10500\n" +
+            "min_w=2\nmax_w=42\nma=10500\nmca_level=2\nmca_reason=missing")
+        assertTrue(s.canInstant)
+        assertNull(s.mcaPreview(30, false))
+        val action = ModuleAction.Current(7500)
+        assertEquals("now sic current 7500", action.instantCommand(s))
+        assertTrue(runCatching { ModuleAction.Current(10501).instantCommand(s) }.isFailure)
+        assertTrue(runCatching { ModuleAction.Watts(43).instantCommand(s) }.isFailure)
+        val reply = s.copy(manual = true, enabled = true, saved = true, ma = 7500, baseMa = 7500)
+        assertTrue(action.matchesPower(reply))
+        assertFalse(action.matchesPower(reply.copy(baseMa = 8000)))
+        assertFalse(action.matchesPower(reply.copy(conflict = true)))
+    }
+
+    @Test fun seventyWattCeilingShowsTheDriverLimitAndKeepsOldModulesCompatible() {
+        val s = dynamic.copy(maxW = 70)
+        val w = ModuleAction.Watts(70)
+        assertEquals("now mca watts 70", w.instantCommand(s))
+        assertEquals("queue watts 70", w.command(s.copy(chargeStatus = "Discharging")))
+        assertEquals(2 to 10500, s.mcaPreview(70, false))
+        assertEquals("≈ 42 W", s.estimateLimit(s.previewWattsMa(70)))
+        assertEquals("≈ 28.8 W", s.estimateLimit(s.previewWattsMa(30)))
+        assertTrue(runCatching { ModuleAction.Watts(71).command(s) }.isFailure)
+        assertTrue(runCatching { w.command(dynamic) }.isFailure)
+        val reply = s.copy(manual = true, enabled = true, saved = true, baseW = 70, baseMa = 10500, ma = 10500)
+        assertTrue(w.matchesPower(reply))
+        assertFalse(w.matchesPower(reply.copy(baseMa = 17500)))
+    }
+
+    @Test fun directCeilingAcceptsSeventyOnlyWithinTheInitialCurrent() {
+        val s = dynamic.copy(driver = ChargeDriver.SIC, maxW = 70, mcaSteps = emptyList())
+        assertEquals("now sic watts 70", ModuleAction.Watts(70).instantCommand(s))
+        assertEquals(10500, s.previewWattsMa(70))
+        val high = s.copy(maxMa = 20000)
+        assertEquals(17500, high.previewWattsMa(70))
+        assertEquals("≈ 70 W", high.estimateLimit(high.previewWattsMa(70)))
+        assertEquals(16904, high.copy(voltageUv = 4140999).previewWattsMa(70))
+        assertNull(s.copy(voltageUv = null).previewWattsMa(70))
+    }
 }

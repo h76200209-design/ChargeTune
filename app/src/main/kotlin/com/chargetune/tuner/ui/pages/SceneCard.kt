@@ -1,6 +1,8 @@
 package com.chargetune.tuner.ui.pages
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -77,17 +79,17 @@ internal fun SceneCard(app: AppState) {
                     useMa -> "$verb  ·  $target mA"
                     else -> "$verb  ·  $target W · $ratio%"
                 }
-                Caption(live.queueNote ?: if (live.deferPower) "预约一次，下次充电时自动应用。可在调校页取消。"
+                Caption(live.queueNote ?: if (live.deferPower) "预约一次，下次充电时自动应用。可在功率页取消。"
                     else "通过 ChargeTune 模块手动应用建议。场景切换不会自动改写目标。")
                 Spacer(Modifier.height(12.dp))
                 PillAction(label, !app.busy && usable,
                     Modifier.fillMaxWidth(), primary = true) {
                     app.applyModule(if (useMa) ModuleAction.Current(target) else ModuleAction.Watts(target, ratio))
                 }
-            } else Caption(if (live.conflict) "系统已接管驱动，请在调校页检查快照。" else "当前仅提醒，未检测到可用的模块限充接口。")
+            } else Caption(if (live.conflict) "系统已接管驱动，请在功率页检查快照。" else "当前仅提醒，未检测到可用的模块限充接口。")
         } else if (app.rooted && (qti != null || slow != null)) {
             val label = if (qti != null) "限流 $ma mA" else "慢充 $watts W · $pct%"
-            Caption("设置由你手动应用，场景切换时保持原设置。可在调校页恢复。")
+            Caption("设置由你手动应用，场景切换时保持原设置。可在功率页恢复。")
             Spacer(Modifier.height(12.dp))
             PillAction("应用建议  ·  $label", !app.busy && ma > 0, Modifier.fillMaxWidth(), primary = true) {
                 if (qti != null) app.applyQtiLimit(ma.toString()) else app.applySlowCharge(pct.toString(), watts.toString())
@@ -121,20 +123,37 @@ private fun Stepper(title: String, value: String, minus: Boolean = true, plus: B
 internal fun PaletteCard(app: AppState) {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            val palettes = listOf("经典", "海洋蓝", "冰川青")
+            val palette = app.colorMode / 3
             Column(Modifier.weight(1f)) {
-                CardTitle(if (app.colorMode >= 3) "海洋蓝" else "经典")
+                CardTitle(palettes[palette])
                 Caption(if (LocalOceanDark.current) "深色外观" else "浅色外观")
             }
-            for (shade in listOf(Ocean.mint, Ocean.blue, Ocean.violet)) {
-                Box(Modifier.padding(start = 4.dp).size(29.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color.White.copy(.82f), shade, shade))))
+            val colors = listOf(
+                listOf(Color(0xFFC3DEFF), Color(0xFF477EE7), Color(0xFF204B87)),
+                listOf(Color(0xFF50DFED), Color(0xFF154BCC), Color(0xFF684FCE)),
+                listOf(Color(0xFF65ECC3), Color(0xFF007976), Color(0xFF14678A)),
+            )
+            colors.forEachIndexed { i, shades ->
+                val active = i == palette
+                Box(Modifier.size(46.dp).semantics {
+                    selected = active
+                    contentDescription = palettes[i]
+                }.touchAction(true) { app.updateColorMode(i * 3 + app.colorMode % 3) },
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(39.dp)
+                        .border(1.7.dp, if (active) Ocean.accent else Color.Transparent, CircleShape)
+                        .padding(4.dp).clip(CircleShape).background(Brush.linearGradient(shades))) {
+                        if (active) Box(Modifier.align(Alignment.Center)) { Glyph(Mark.Check, Color.White, 18.dp) }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("自动", "浅色", "深色").forEachIndexed { i, label ->
                 PillAction(label, enabled = true, primary = app.colorMode % 3 == i, modifier = Modifier.weight(1f)) {
-                    app.updateColorMode((if (app.colorMode >= 3) 3 else 0) + i)
+                    app.updateColorMode((app.colorMode / 3) * 3 + i)
                 }
             }
         }

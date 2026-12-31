@@ -11,14 +11,15 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("ChargeTune")]
 [assembly: AssemblyProduct("ChargeTune")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace ChargeTune
 {
@@ -33,7 +34,7 @@ namespace ChargeTune
                 var monitor = SystemParameters.WorkArea;
                 var window = new Window
                 {
-                    Title="ChargeTune 1.5.0", WindowStartupLocation=WindowStartupLocation.CenterScreen,
+                    Title="ChargeTune 1.6.0", WindowStartupLocation=WindowStartupLocation.CenterScreen,
                     Width = Math.Min(1136,monitor.Width), Height = Math.Min(790,monitor.Height),
                     MinWidth = Math.Min(956,monitor.Width), MinHeight = Math.Min(696,monitor.Height),
                     Background = Brushes.AliceBlue
@@ -90,6 +91,8 @@ namespace ChargeTune
             Find<RadioButton>("ByCurrent").Checked += delegate { ChangeMode(true); };
             Find<RadioButton>("ByWatts").Checked += delegate { ChangeMode(false); };
             target.ValueChanged += delegate { Preview(); };
+            BindPowerGesture(target);
+            BindPowerGesture(percent);
             percent.ValueChanged += delegate { Preview(); };
             devices.SelectionChanged += delegate { Controls(); };
             Button("Help").Click += delegate { Modal("HelpPanel",true); };
@@ -128,7 +131,11 @@ namespace ChargeTune
             for(int i=0;i<4;i++)
             {
                 var b=new Button{Style=(Style)Root.FindResource("btn"),Height=33,Padding=new Thickness(4,0,4,0),Margin=new Thickness(4,0,4,0),FontSize=13};
-                b.Click += delegate { target.Value=(int)b.Tag; };
+                b.Click += async delegate {
+                    if (!ready || b.Tag==null || writing) return;
+                    target.Value=(int)b.Tag;
+                    if(state!=null && state.CanInstant && Connected) await CommitGesture();
+                };
                 presets.Add(b);
                 Find<System.Windows.Controls.Primitives.UniformGrid>("Presets").Children.Add(b);
             }
@@ -237,6 +244,34 @@ namespace ChargeTune
             Trend();
             Notice("正在读取手机模块，请在手机上检查 root 授权…");
             await Request("status");
+        }
+
+        void BindPowerGesture(Slider slider)
+        {
+            Reading before=null;
+            int session=0;
+            bool wasCurrent=false;
+            slider.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((s,e)=>{
+                before=ready && !writing && Connected && state!=null && state.CanInstant ? state : null;
+                session=generation;
+                wasCurrent=currentMode;
+            }),true);
+            slider.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler(async (s,e)=>{
+                var old=before;
+                before=null;
+                if(e.Canceled || old==null || session!=generation || writing || state==null || !Connected) return;
+                if(wasCurrent!=currentMode || !old.SamePowerState(state))
+                {
+                    Notice("手机状态已变化，未提交。",true);
+                    return;
+                }
+                await CommitGesture();
+            }),true);
+        }
+        async Task CommitGesture()
+        {
+            if(!ready || !IsLive || !state.CanInstant || Maximum<1) return;
+            await Request(state.Command(currentMode,(int)target.Value,(int)percent.Value));
         }
 
         internal async Task Request(string command)
@@ -369,13 +404,15 @@ namespace ChargeTune
             Text("Temp",Reading.Format(value.Temperature,1));
             Text("Voltage",Reading.Format(value.Voltage,2));
             Text("Current",Reading.Format(value.Current,2));
-            Text("Driver",value.Driver=="mca" ? "MCA 限档" : value.Driver=="qti" ? "高通限流" : value.Driver=="oplus"?"OPlus 慢充":"仅监测");
+            Text("Driver",value.Driver=="mca" ? "MCA 限档" : value.Driver=="sic" ? "MCA 限流" : value.Driver=="qti" ? "高通限流" : value.Driver=="oplus"?"OPlus 慢充":"仅监测");
             Text("Active",value.Active);
             Text("Stamp",value.At.ToString("HH:mm:ss")+"  更新");
             UpdateLinkage();
             if (reset || previous!=Maximum || Maximum==0)
                 Configure(value.CurrentDriver && (changedQueue && value.Queue=="pending" ?
-                    value.QueueKind=="current" : newDriver || currentMode) && value.MaxMilliAmps>0,!reset);
+                    value.QueueKind=="current" : newDriver ? value.Driver=="qti" ||
+                        (value.BaseMilliAmps.HasValue && !value.BaseWatts.HasValue) : currentMode) &&
+                    value.MaxMilliAmps>0,!reset);
             else Preview();
             if(value.McaMonitor)
             {
@@ -391,8 +428,9 @@ namespace ChargeTune
                 value.McaMonitor?"小米 MCA 驱动未开放兼容的实时写入。请在「镜像编辑」中调整功率。"+
                     (value.Cpus>0?"自定义档支持 CPU 限频。":"暂未检测到可调 CPU 簇。"):
                 !value.CanControl?"没有可用的慢充或限流接口。可在「自定义档」中查看 CPU 调节能力。":
-                value.Driver=="mca"?"按本机有线快充表向下选档。显示快充列标称电流。":
-                value.Driver=="qti"?"功率按当前电池电压换算，实际向驱动提交电流上限。重新启动后手动设置失效。":
+                value.CanInstant?(value.Driver=="sic"?"松手即调 · 恢复到首次电流读数":"松手即调 · 点快捷值直接应用"):
+                value.Driver=="mca"?"按本机快充表向下选档。":
+                value.CurrentDriver?"按电池电压换算电流上限。":
                 "功率与曲线比例为慢充请求，实际功率还受充电协议和温控影响。重启后手动设置失效。");
             plot.Rows.Add(value);
             if(plot.Rows.Count>1800) plot.Rows.RemoveAt(0);
@@ -433,7 +471,7 @@ namespace ChargeTune
             Show("Estimate",qti);
             int max=state==null ? 120 : Maximum;
             string unit=currentMode ? "mA":"W";
-            Text("TargetLabel",currentMode ? "电流上限":qti ? "估算功率" : "慢充目标");
+            Text("TargetLabel",currentMode ? "电流上限":qti ? "功率上限" : "慢充目标");
             Text("Unit",unit);
             int min=state==null || max==0 ? 1 : currentMode ? state.MinMilliAmps : state.MinWatts;
             Text("Minimum",max>0?min+" "+unit:"—");
@@ -449,8 +487,8 @@ namespace ChargeTune
                 initial=state.QueueAmount.Value;
             target.Value=Math.Min(target.Maximum,keep?old:initial);
             if (!keep) percent.Value=state==null?100:state.QueuePercent ?? state.BasePercent ?? (state.Enabled ? state.Percent : null) ?? 100;
-            var candidates=state!=null && state.Driver=="mca" ? (currentMode ? new[]{1500,5000,9000,12000} : new[]{10,15,30,45}) : currentMode?new[]{500,1000,1500,2000}:qti?new[]{3,5,8,10}:new[]{10,15,30,60};
-            var values=candidates.Where(n=>n>=min && n<=max).ToList();
+            var candidates=state!=null && (state.Driver=="mca" || state.Driver=="sic") ? (currentMode ? new[]{1500,5000,9000,12000} : new[]{15,30,45,Math.Min(70,max)}) : currentMode?new[]{500,1000,1500,2000}:qti?new[]{3,5,8,10}:new[]{10,15,30,60};
+            var values=candidates.Where(n=>n>=min && n<=max).Distinct().ToList();
             if(values.Count<4 && max>0)
                 values=Enumerable.Range(1,4).Select(i=>Math.Max(min,max*i/4)).Distinct().ToList();
             for(int i=0;i<presets.Count;i++)
@@ -476,7 +514,13 @@ namespace ChargeTune
             {
                 double limit=currentMode ? target.Value : (state.Voltage.HasValue && state.Voltage.Value>0 ? target.Value*1000/state.Voltage.Value : 0);
                 int index=Array.FindIndex(state.McaSteps,n=>n<=limit && n<=state.MaxMilliAmps);
-                Text("Estimate",index<0 ? "暂无可选档位" : "预计第 "+(index+1)+" 档 · 快充列 "+state.McaSteps[index]+" mA");
+                Text("Estimate",index<0 ? "暂无可选档位" : "预计第 "+(index+1)+" 档 · "+state.McaSteps[index]+" mA"+
+                    (currentMode ? "" : " ≈ "+Reading.Format(state.McaSteps[index]*state.Voltage/1000d,1)+" W"));
+            }
+            else if (display && state.Driver=="sic" && !currentMode && state.Voltage.GetValueOrDefault()>0)
+            {
+                int ma=Math.Min(state.MaxMilliAmps,(int)Math.Floor(target.Value*1000d/state.Voltage.Value));
+                Text("Estimate","预计上限 "+ma+" mA ≈ "+Reading.Format(ma*state.Voltage/1000d,1)+" W");
             }
             else if (state!=null && state.CurrentDriver)
                 Text("Estimate",!display || !state.Voltage.HasValue ? "当前无法估算功率" :
@@ -559,9 +603,9 @@ namespace ChargeTune
             Show("EclipsePanel",blocked || state.Eclipse=="official" || state.McaMonitor);
             Text("EclipseState","小米专属 Eclipse  ·  "+EclipseName(state.Eclipse));
             Text("EclipseNote",state.EclipseMessage);
-            Find<Border>("EclipsePanel").Background=new SolidColorBrush(blocked?Color.FromRgb(255,239,213):Color.FromRgb(230,242,255));
-            Text("WarmLimit",!charge?"不可用":state.Driver=="mca"?"第 13 档":state.Driver=="qti"?"1500 mA":"15 W");
-            Text("HotLimit",!charge?"不可用":state.Driver=="mca"?"第 15 档":state.Driver=="qti"?"750 mA":"8 W");
+            Find<Border>("EclipsePanel").Background=new SolidColorBrush(blocked?Color.FromRgb(255,239,213):Color.FromRgb(227,246,243));
+            Text("WarmLimit",!charge?"不可用":state.Driver=="mca"?"按 1500 mA 选档":state.CurrentDriver?"1500 mA":"15 W");
+            Text("HotLimit",!charge?"不可用":state.Driver=="mca"?"最低档":state.CurrentDriver?"750 mA":"8 W");
             Find<TextBox>("WarmCpu").IsEnabled=Find<TextBox>("HotCpu").IsEnabled=cpu;
             Find<Grid>("ThermalFields").IsEnabled=!blocked;
             bool can=state.LinkageAvailable;

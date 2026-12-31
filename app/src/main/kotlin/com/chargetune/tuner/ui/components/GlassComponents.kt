@@ -1,6 +1,7 @@
 package com.chargetune.tuner.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -91,13 +92,17 @@ fun rememberAppBackdrop(enableGlass: Boolean): LayerBackdrop? {
 fun SectionCard(
     modifier: Modifier = Modifier,
     insideMargin: PaddingValues = PaddingValues(16.dp),
+    refract: Boolean = false,
+    expand: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .liquidSurface()
+            .then(if (refract) Modifier.lens(27.dp) else Modifier.liquidSurface())
+            .then(if (expand && LocalMotion.current) Modifier.animateContentSize(
+                androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 440f)) else Modifier)
             .padding(insideMargin),
         content = content,
     )
