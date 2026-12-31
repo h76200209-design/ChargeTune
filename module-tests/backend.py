@@ -107,6 +107,31 @@ def copy_controller(directory):
             raise RuntimeError("Unmapped Android path in " + source.name)
 
 
+def mock_votes(home):
+    power=home / "module/lib/power.sh"
+    code=power.read_text(encoding="utf8")
+    needle='write_node "$ICHG"'
+    assert code.count(needle)==1
+    code=code.replace(needle,'mock_ichg "$ICHG"')
+    power.write_bytes((code + r"""
+# Model the store/show split of MCA rather than reflecting the written bytes.
+mock_ichg() {
+    local x y s m a=ctune b=ctune
+    [ "$1" = "$ICHG" ] || return 1
+    printf '%s\n' "$2" >> ./sent
+    case "$2" in "ctune quick "*'#'*) ;; *) return 1 ;; esac
+    x=${2##* }; s=${x%#*} m=${x#*#}
+    [ "$s" = "$m" ] && uint "$s" 500 30000 || return 1
+    if [ -e ./reject ]; then return 0; fi
+    read -r x y < ./other
+    if [ "$s" -ge "$x" ]; then s=$x; a=volt_thermal_limit; fi
+    if [ "$m" -ge "$y" ]; then m=$y; b=system; fi
+    if [ -e ./partial ] && [ "$m" != 30000 ]; then m=30000; fi
+    printf 'buck eff_client:battery 2300\nquick single:eff_client:%s %s multi:eff_client:%s %s\nwl_buck eff_client:wireless 2500\n' "$a" "$s" "$b" "$m" > "$1"
+}
+""").encode("utf8"))
+
+
 class Backend(unittest.TestCase):
     def setUp(self):
         BUILD.mkdir(exist_ok=True)
@@ -299,6 +324,70 @@ class Backend(unittest.TestCase):
         table.write_bytes(wired_table(False))
         self.call("now mca watts 20", error="conflict")
         self.check(self.lim,6)
+
+    def votes(self, single=13500, multi=16500):
+        self.mca_fixture()
+        self.wired.write_bytes(struct.pack(">10I", *([17600]*10))*15)
+        text(self.lim, 2)
+        text(self.mca / "wired_thermal_remove", 1)
+        text(self.mca / "wired_chg_curr", 10500000)
+        self.iface=self.sys / "class/xm_power/charger/charge_interface/ichg_limit"
+        text(self.iface, "buck eff_client:battery 2300\n"
+            f"quick single:eff_client:volt_thermal_limit {single} multi:eff_client:system {multi}\n"
+            "wl_buck eff_client:wireless 2500")
+        text(self.home / "other", f"{single} {multi}")
+        mock_votes(self.home)
+
+    def test_vote_flat_named_request_restore(self):
+        self.votes()
+        self.call(driver="vote", mca_reason="flat", mca_count=15, vote_reason="ready", max_w=70, saved=0)
+        self.assertFalse((self.home/"sent").exists())
+        self.call("now vote watts 30", base_w=30, base_ma=7500, ma=7500, vote_state="active", vote_single=7500, vote_multi=7500)
+        self.call("now vote watts 70", base_w=70, base_ma=17500, ma=13500, vote_state="masked", vote_multi=16500)
+        self.call("now vote watts 71",error="range")
+        self.call("now vote current 6000",base_ma=6000,ma=6000)
+        self.call("restore",manual=0, saved=0,vote_state="idle")
+        self.assertEqual((self.home/"sent").read_text().splitlines(),
+            ["ctune quick 7500#7500","ctune quick 17500#17500","ctune quick 6000#6000","ctune quick 30000#30000"])
+        self.check(self.lim,2)
+        self.check(self.mca/"wired_chg_curr",10500000)
+        self.check(self.mca/"wired_thermal_remove",1)
+
+    def test_vote_partial_write_rolls_back(self):
+        self.votes()
+        text(self.home/"partial",1)
+        self.call("now vote watts 15",error="readback",saved=0,manual=0)
+        self.assertEqual((self.home/"sent").read_text().splitlines()[-1],"ctune quick 30000#30000")
+        text(self.home/"reject",1)
+        self.call("now vote watts 15",error="readback",saved=0)
+
+    def test_vote_malformed_never_written(self):
+        self.votes()
+        good=self.iface.read_text()
+        for bad in (good+good,good.replace("quick ","wl_quick "),good.replace("13500","9999999999"),good.replace("16500","bad"),""):
+            text(self.iface,bad)
+            self.call(driver="none",mca_reason="flat",mca_count=15,vote_reason="format",sic_reason="thermal")
+        self.assertFalse((self.home/"sent").exists())
+
+    def test_vote_lower_system_and_thermal(self):
+        self.votes(4500,5500)
+        self.call("now vote watts 30",vote_state="masked",ma=4500)
+        self.call("thermal custom 39 43 80 55")
+        self.tick(445,stage="hot",ma=750)
+        self.tick(325,stage="normal",ma=4500,base_w=30)
+        self.call("thermal off")
+        self.call("_shutdown")
+        self.assertTrue((self.home/"sent").read_text().endswith("ctune quick 30000#30000\n"))
+
+    def test_vote_queue_driver_identity(self):
+        self.votes()
+        text(self.bat/"status","Discharging")
+        self.call("queue watts 30",queue="pending",queue_driver="vote")
+        self.call("now vote watts 30",error="changed")
+        self.assertFalse((self.home/"sent").exists())
+        text(self.bat/"status","Charging")
+        self.tick(325,base_w=30,ma=7500)
+        self.call("restore",saved=0)
 
     def test_sic_missing_or_flat_table_ceiling_and_restore(self):
         self.mca_fixture()

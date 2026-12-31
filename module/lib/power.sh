@@ -53,6 +53,9 @@ mca_detect() {
                 warsaw/M332BF|warsaw/"REDMI K90 Ultra"|warsaw/"Redmi K90 Ultra"|warsaw/"REDMI K90 至尊版") family=k90ultra ;;
             esac ;;
     esac
+    for loc in "$ICHG" "$SYS"/devices/platform/soc/*mca_charge_interface*/ichg_limit "$SYS"/devices/platform/*/*mca_charge_interface*/ichg_limit; do
+        if [ -e "$loc" ]; then ICHG=$loc; break; fi
+    done
     alias=$SYS/devices/platform/soc/soc:mca_charger_thermal
     for loc in "$MCA" "$alias" "$SYS"/devices/platform/*/*mca_charger_thermal*; do
         [ -e "$loc/wired_ctrl_limit" ] && [ -e "$loc/wired_thermal_remove" ] || continue
@@ -100,6 +103,8 @@ mca_fields() {
     fi
     if [ "$driver" = mca ]; then rows=$(printf '%s' "$mca_levels" | tr ' ' ','); fi
     printf '%s\n' "family=$family" "mca_ma=$ma" "mca_level=$lev" "mca_reason=$mca_reason" \
+        "mca_count=$mca_count" "sic_reason=$sic_reason" "vote_reason=$vote_reason" \
+        "vote_single=$vote_one" "vote_multi=$vote_many" "vote_state=$vote_state" \
         "mca_steps=$rows" "mca_source=$mca_table_source" "instant=1"
 }
 
@@ -108,11 +113,104 @@ mca_fields() {
 # combined limit is the largest value we may request or restore.
 sic_read() {
     case "$mca_reason" in table|unreadable|flat|control|none) ;; *) return 1 ;; esac
-    writable "$MCA/wired_chg_curr" && field "$MCA/wired_thermal_remove" && [ "$value" = 0 ] &&
-        field "$MCA/wired_ctrl_limit" && uint "$value" 0 32 &&
-        { [ "$mca_count" -eq 0 ] || [ "$value" -le "$mca_count" ]; } &&
-        field "$MCA/wired_chg_curr" && uint "$value" 500000 30000000 && [ $((value % 1000)) = 0 ] || return 1
-    actual=$value,1
+    sic_reason=missing
+    [ -e "$MCA/wired_chg_curr" ] || return 1
+    sic_reason=readonly
+    writable "$MCA/wired_chg_curr" || return 1
+    sic_reason=thermal
+    field "$MCA/wired_thermal_remove" && [ "$value" = 0 ] || return 1
+    sic_reason=level
+    field "$MCA/wired_ctrl_limit" && uint "$value" 0 32 &&
+        { [ "$mca_count" -eq 0 ] || [ "$value" -le "$mca_count" ]; } || return 1
+    sic_reason=current
+    field "$MCA/wired_chg_curr" && uint "$value" 500000 30000000 && [ $((value % 1000)) = 0 ] || return 1
+    sic_reason=ready actual=$value,1
+}
+
+# MCA exposes the *winning* current, not all clients' requests. Only send a
+# named quick-charge vote. Do not touch thermal_remove, other clients or IIN.
+# A zero quick vote is a hard stop on these drivers. 30000 is the neutral vote.
+vote_scan() {
+    local mode a b c d rest found=0 name
+    vote_reason=missing vote_one= vote_many= vote_owner1= vote_owner2= vote_state=idle
+    [ -e "$ICHG" ] || return 1
+    vote_reason=readonly
+    writable "$ICHG" || return 1
+    vote_reason=format
+    while read -r mode a b c d rest || [ -n "$mode" ]; do
+        [ "$mode" = quick ] || continue
+        [ "$found" = 0 ] && [ -z "$rest" ] || return 1
+        case "$a/$c" in single:eff_client:?*/multi:eff_client:?*) ;; *) return 1 ;; esac
+        vote_owner1=${a#single:eff_client:}
+        vote_owner2=${c#multi:eff_client:}
+        for name in "$vote_owner1" "$vote_owner2"; do
+            case "$name" in ''|*[!A-Za-z0-9_.:-]*) return 1 ;; esac
+        done
+        uint "$b" 0 30000 && uint "$d" 0 30000 || return 1
+        vote_one=$b vote_many=$d found=1
+    done < "$ICHG"
+    [ "$found" = 1 ] || return 1
+    vote_reason=ready
+}
+
+# Check BOTH paths. A stricter system winner masks our request. Never describe
+# that as our own confirmed vote. A former (stale) ChargeTune value must fail.
+vote_winner() {
+    if [ "$1" = ctune ]; then
+        [ "$2" = "$3" ] || return 1
+    elif [ "$3" != 30000 ]; then
+        [ "$2" -le "$3" ] || return 1
+        vote_state=masked
+    fi
+}
+vote_matches() {
+    local goal
+    if [ "$1" = 0,0 ]; then goal=30000; vote_state=idle
+    else goal=$(( ${1%,*} / 1000 )); vote_state=active; fi
+    vote_winner "$vote_owner1" "$vote_one" "$goal" &&
+        vote_winner "$vote_owner2" "$vote_many" "$goal" || { vote_state=changed; return 1; }
+}
+vote_submit() {
+    local goal
+    if [ "$1" = 0,0 ]; then goal=30000
+    else
+        valid_control vote "$1" || return 1
+        goal=$(( ${1%,*} / 1000 ))
+    fi
+    write_node "$ICHG" "ctune quick $goal#$goal"
+}
+vote_verify() {
+    local i=0
+    while [ "$i" -lt 4 ]; do
+        vote_scan && vote_matches "$1" && return 0
+        i=$((i+1)); [ "$i" -ge 4 ] || sleep 0.12
+    done
+    return 1
+}
+vote_apply() {
+    local old="$1" keep="$2" oldbase="$3"
+    vote_scan || { error=readback; return 1; }
+    # Other clients can come and go without our client having changed.
+    # Recover a lost request on explicit resubmission, never fight an owner.
+    if [ "$target" = "$old" ] && vote_matches "$old"; then
+        save_power "$keep" "$target" "$base" || { error=backup; return 1; }
+        return 0
+    fi
+    save_power 1 "$target" "$base" || { error=backup; return 1; }
+    if vote_submit "$target" && vote_verify "$target"; then
+        [ "$keep" = 1 ] || save_power 0 || { error=backup; return 1; }
+        return 0
+    fi
+    # Restore only our named client. If the node disappeared, retain evidence
+    # so that a later explicit restore can still release that same client.
+    error=readback
+    if vote_submit "$old" && vote_verify "$old"; then
+        save_power "$saved" "$old" "$oldbase" || error=backup
+    else
+        error=restore
+        save_power 1 "$old" "$oldbase" || error=backup
+    fi
+    return 1
 }
 
 # One-based wired_ctrl_limit. Zero belongs to the system and is only restored
@@ -155,6 +253,8 @@ valid_control() {
             [ $# -eq 2 ] && uint "$2" 0 1 && uint "$1" "$2" 30000000 ;;
         mca)
             [ $# -eq 2 ] && [ -n "$mca_id" ] && [ "$2" = "$mca_id" ] && uint "$1" 0 "$mca_count" ;;
+        vote)
+            [ "$raw" = 0,0 ] || { [ $# -eq 2 ] && [ "$2" = 1 ] && uint "$1" 500000 20000000 && [ $(( $1 % 1000 )) = 0 ]; } ;;
         sic)
             [ $# -eq 2 ] && [ "$2" = 1 ] && uint "$1" 500000 30000000 && [ $(( $1 % 1000 )) = 0 ] ;;
         *) return 1 ;;
@@ -192,6 +292,7 @@ valid_saved_target() {
         qti)
             [ "${goal#*,}" = 1 ] && uint "${goal%,*}" 1000 3000000 &&
                 { [ "${old#*,}" = 0 ] || [ "${goal%,*}" -le "${old%,*}" ]; } ;;
+        vote) [ "$old" = 0,0 ] && [ "${goal#*,}" = 1 ] ;;
         sic) [ "${goal%,*}" -le "${old%,*}" ] ;;
         mca)
             [ "${goal%,*}" -gt 0 ] && [ "${goal%,*}" -ge "${old%,*}" ] ;;
@@ -207,7 +308,11 @@ load_power() {
     # Keep using the same driver until its owned snapshot is released.
     local prior= ignored=
     if [ -f "$RUN/power" ]; then IFS=' ' read -r prior ignored < "$RUN/power"; fi
-    if [ "$prior" = sic ] && read_driver sic; then
+    sic_reason=unchecked
+    vote_scan || :
+    if [ "$prior" = vote ] && [ "$vote_reason" = ready ]; then
+        driver=vote actual=0,0
+    elif [ "$prior" = sic ] && read_driver sic; then
         driver=sic
     elif [ "$prior" = qti ] && writable "$CUR" && writable "$EN" && read_driver qti; then
         driver=qti
@@ -217,6 +322,8 @@ load_power() {
         driver=oplus
     elif read_driver mca; then
         driver=mca
+    elif [ "$vote_reason" = ready ]; then
+        driver=vote actual=0,0
     elif writable "$CUR" && writable "$EN" && read_driver qti; then
         driver=qti
     elif read_driver sic; then
@@ -232,6 +339,10 @@ load_power() {
             valid_control "$p" "$o" && valid_control "$p" "$e" &&
             { [ "$e" = "$o" ] || valid_saved_target "$p" "$o" "$e"; } &&
             { [ "$b" = - ] || { valid_control "$p" "$b" && valid_saved_target "$p" "$o" "$b"; }; }; then
+            if [ "$driver" = vote ]; then
+                [ "$o" = 0,0 ] && [ "$b" != 0,0 ] || conflict=1
+                actual=$e
+            fi
             original=$o expected=$e base=$b
             [ "$actual" = "$expected" ] || conflict=1
         else
@@ -239,7 +350,15 @@ load_power() {
         fi
     fi
     max_ma=0 max_w=0 min_ma=1 min_w=1 ceiling_w=
-    if [ "$driver" = qti ]; then
+    if [ "$driver" = vote ]; then
+        max_ma=20000 min_ma=500
+        vote_matches "$actual" || vote_state=changed
+        if [ "$saved" = 0 ] && [ "$vote_state" = changed ]; then
+            # Own non-neutral winner but no local record (e.g. interrupted install).
+            # Offer release of this client; never guess another user's original value.
+            saved=1
+        fi
+    elif [ "$driver" = qti ]; then
         max_ma=3000
         if [ "${original#*,}" = 1 ] && [ "${original%,*}" -lt 3000000 ]; then
             max_ma=$(( ${original%,*} / 1000 ))
@@ -253,19 +372,19 @@ load_power() {
         max_ma=$row_ma
         min_ma=${mca_levels##* }
     fi
-    if [ "$driver" = mca ] || [ "$driver" = sic ]; then
+    if [ "$driver" = mca ] || [ "$driver" = sic ] || [ "$driver" = vote ]; then
         if [ -n "$uv" ]; then
             min_w=$(( (min_ma * (uv / 1000) + (min_ma * (uv % 1000) + 999) / 1000 + 999999) / 1000000 ))
         fi
     fi
-    if [ "$driver" = qti ] || [ "$driver" = mca ] || [ "$driver" = sic ]; then
+    if [ "$driver" = qti ] || [ "$driver" = mca ] || [ "$driver" = sic ] || [ "$driver" = vote ]; then
         # Android mksh can use signed 32-bit arithmetic. Split microvolts
         # into millivolts and a remainder before multiplying by milliamps.
         [ -z "$uv" ] || max_w=$(( (max_ma * (uv / 1000) + max_ma * (uv % 1000) / 1000) / 1000000 ))
         # An MCA watt request is an upper bound, separate from the original
         # current ceiling. Preserve that ceiling even on the direct SIC path.
         ceiling_w=$max_w
-        if [ -n "$uv" ] && { [ "$driver" = mca ] || [ "$driver" = sic ]; }; then
+        if [ -n "$uv" ] && { [ "$driver" = mca ] || [ "$driver" = sic ] || [ "$driver" = vote ]; }; then
             max_w=70
         fi
         [ "$max_w" -le 120 ] || max_w=120
@@ -283,6 +402,12 @@ power_fields() {
         if [ "$base" != - ]; then
             bp=${base%%,*}; rest=${base#*,}; bw=${rest%,*}
         fi
+    elif [ "$driver" = vote ]; then
+        enabled=${actual#*,}
+        m=$vote_one
+        [ "$vote_many" -ge "$m" ] || m=$vote_many
+        [ "$m" != 30000 ] || m=
+        [ "$base" = - ] || bm=$(( ${base%,*} / 1000 ))
     elif [ "$driver" = qti ] || [ "$driver" = sic ]; then
         m=$(( ${actual%,*} / 1000 )); enabled=${actual#*,}
         [ "$base" = - ] || bm=$(( ${base%,*} / 1000 ))
@@ -319,7 +444,7 @@ make_target() {
         *) return 0 ;;
     esac
     case "$driver" in
-        qti|sic)
+        qti|sic|vote)
             ma=${target%,*}
             if [ "${target#*,}" = 0 ] || [ "$ma" -gt "$mlim" ]; then target=$mlim,1; fi ;;
         mca)
@@ -391,6 +516,10 @@ reconcile_power() {
         [ "$saved" = 1 ] || return 0
         keep=0
         restorable "$original" "$expected"; target=$restored
+    fi
+    if [ "$driver" = vote ]; then
+        vote_apply "$before" "$keep" "$oldbase"
+        return $?
     fi
     if [ "$target" = "$before" ]; then
         if [ "$oldbase" != "$base" ] || [ "$keep" = 0 ]; then
@@ -501,9 +630,9 @@ read_queue() {
         IFS=' ' read -r d p kind amount pct key extra < "$DATA/next_charge" || return 0
         [ "$d" = "$device" ] && [ -z "$extra" ] && queue_identity && [ "$identity" = "$key" ] || return 0
         case "$p/$kind" in
-            mca/watts|sic/watts) uint "$amount" 1 70 && [ "$pct" = - ] || return 0 ;;
+            mca/watts|sic/watts|vote/watts) uint "$amount" 1 70 && [ "$pct" = - ] || return 0 ;;
             qti/watts) uint "$amount" 1 120 && [ "$pct" = - ] || return 0 ;;
-            qti/current|mca/current|sic/current) uint "$amount" 1 30000 && [ "$pct" = - ] || return 0 ;;
+            qti/current|mca/current|sic/current|vote/current) uint "$amount" 1 30000 && [ "$pct" = - ] || return 0 ;;
             oplus/watts) uint "$amount" 1 120 && uint "$pct" 1 100 || return 0 ;;
             *) return 0 ;;
         esac

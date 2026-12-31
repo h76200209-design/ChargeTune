@@ -18,6 +18,7 @@ SLOW=$SYS/class/oplus_chg/battery/slow_chg_en
 CUR=$SYS/class/qcom-battery/restrict_cur
 EN=$SYS/class/qcom-battery/restrict_chg
 MCA=$SYS/class/xm_power/charger/charger_thermal
+ICHG=$SYS/class/xm_power/charger/charge_interface/ichg_limit
 RUN=$DATA/run
 XHOME=$DATA/xiaomi
 error=none

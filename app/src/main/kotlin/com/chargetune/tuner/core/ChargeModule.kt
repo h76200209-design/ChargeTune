@@ -1,6 +1,6 @@
 package com.chargetune.tuner.core
 
-internal enum class ChargeDriver { OPLUS, QTI, MCA, SIC, NONE }
+internal enum class ChargeDriver { OPLUS, QTI, MCA, SIC, VOTE, NONE }
 
 internal data class Thresholds(val warm: Int, val hot: Int, val warmCpu: Int, val hotCpu: Int) {
     val valid get() = warm in 33..50 && hot in warm + 2..52 && warmCpu in 50..95 && hotCpu in 35..warmCpu
@@ -50,6 +50,12 @@ internal data class ModuleStatus(
     val mcaSteps: List<Int> = emptyList(),
     val mcaReason: String? = null,
     val mcaSource: String? = null,
+    val mcaCount: Int? = null,
+    val sicReason: String? = null,
+    val voteReason: String? = null,
+    val voteSingle: Int? = null,
+    val voteMulti: Int? = null,
+    val voteState: String? = null,
     val instant: Boolean = false,
     val chargeStatus: String = "Unknown",
     val queueState: String = "",
@@ -81,7 +87,7 @@ internal data class ModuleStatus(
         xiaomiError in listOf("restart", "mount", "interrupted") -> "上次定制未能恢复，已保留官方配置。"
         else -> null
     }
-    val currentControl get() = driver == ChargeDriver.QTI || driver == ChargeDriver.MCA || driver == ChargeDriver.SIC
+    val currentControl get() = driver == ChargeDriver.QTI || driver == ChargeDriver.MCA || driver == ChargeDriver.SIC || driver == ChargeDriver.VOTE
     val canInstant get() = instant && chargeStatus == "Charging" && canSet
     val deferPower get() = queueState.isNotEmpty() && chargeStatus != "Charging"
     val queuedText: String? get() = queueAmount?.let {
@@ -99,6 +105,8 @@ internal data class ModuleStatus(
         else -> null
     }
     val canSet get() = ok && !conflict && driver != ChargeDriver.NONE &&
+        (driver != ChargeDriver.VOTE || (voteReason == "ready" && voteSingle != null && voteMulti != null &&
+            voteState in setOf("idle", "active", "masked", "changed") && minMa >= 500 && maxMa in minMa..20000 && maxW <= 70)) &&
         (driver != ChargeDriver.MCA || (mcaSteps.size in 2..32 && minMa == mcaSteps.last() &&
             maxMa in mcaSteps && mcaLevel != null && mcaLevel in 0..mcaSteps.size))
     fun mcaPreview(input: Int, current: Boolean): Pair<Int, Int>? {
@@ -119,7 +127,7 @@ internal data class ModuleStatus(
         if (!canSet || w !in minW..maxW || maxMa < minMa) return null
         return when (driver) {
             ChargeDriver.MCA -> mcaPreview(w, false)?.second
-            ChargeDriver.SIC -> minOf(maxMa, (w * 1_000_000_000L / uv).toInt()).takeIf { it >= minMa }
+            ChargeDriver.SIC, ChargeDriver.VOTE -> minOf(maxMa, (w * 1_000_000_000L / uv).toInt()).takeIf { it >= minMa }
             else -> null
         }
     }
@@ -217,6 +225,17 @@ internal sealed interface ModuleAction {
 
     fun matchesPower(s: ModuleStatus): Boolean {
         if (!s.ok || s.conflict || !s.manual || !s.saved || !s.enabled) return false
+        if (s.driver == ChargeDriver.VOTE) {
+            val requested = when (this) {
+                is Watts -> if (s.baseW == value) s.previewWattsMa(value) else null
+                is Current -> ma.takeIf { it in s.minMa..s.maxMa && s.canSet }
+                else -> null
+            } ?: return false
+            return s.baseMa == requested && s.voteState in setOf("active", "masked") &&
+                s.voteSingle != null && s.voteSingle in 0..requested &&
+                s.voteMulti != null && s.voteMulti in 0..requested &&
+                s.ma == minOf(s.voteSingle, s.voteMulti)
+        }
         return when (this) {
             is Watts -> s.baseW == value && (if (s.driver == ChargeDriver.OPLUS)
                 s.basePct == percent && (s.watts ?: 0) in 1..value
@@ -344,6 +363,11 @@ internal object ChargeModule {
             minW = (number("min_w") ?: 1).coerceIn(1,120),
             voltageUv = number("uv")?.takeIf { it in 1_000_000..20_000_000 },
             mcaSteps = steps,
+            mcaCount = number("mca_count")?.takeIf { it in 0..32 },
+            sicReason = fields["sic_reason"], voteReason = fields["vote_reason"],
+            voteSingle = number("vote_single")?.takeIf { it in 0..30000 },
+            voteMulti = number("vote_multi")?.takeIf { it in 0..30000 },
+            voteState = fields["vote_state"],
             mcaReason = fields["mca_reason"], mcaSource = fields["mca_source"], instant = flag("instant"),
             xiaomi = fields["xiaomi"]?.takeIf { it == "builtin" || it == "external" } ?: "none",
             xiaomiSlot = fields["xiaomi_slot"]?.takeIf { it == "A" || it == "B" },

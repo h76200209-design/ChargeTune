@@ -18,8 +18,8 @@ using System.Windows.Threading;
 
 [assembly: AssemblyTitle("ChargeTune")]
 [assembly: AssemblyProduct("ChargeTune")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyFileVersion("1.6.1.0")]
 
 namespace ChargeTune
 {
@@ -34,7 +34,7 @@ namespace ChargeTune
                 var monitor = SystemParameters.WorkArea;
                 var window = new Window
                 {
-                    Title="ChargeTune 1.6.0", WindowStartupLocation=WindowStartupLocation.CenterScreen,
+                    Title="ChargeTune 1.6.1", WindowStartupLocation=WindowStartupLocation.CenterScreen,
                     Width = Math.Min(1136,monitor.Width), Height = Math.Min(790,monitor.Height),
                     MinWidth = Math.Min(956,monitor.Width), MinHeight = Math.Min(696,monitor.Height),
                     Background = Brushes.AliceBlue
@@ -404,7 +404,7 @@ namespace ChargeTune
             Text("Temp",Reading.Format(value.Temperature,1));
             Text("Voltage",Reading.Format(value.Voltage,2));
             Text("Current",Reading.Format(value.Current,2));
-            Text("Driver",value.Driver=="mca" ? "MCA 限档" : value.Driver=="sic" ? "MCA 限流" : value.Driver=="qti" ? "高通限流" : value.Driver=="oplus"?"OPlus 慢充":"仅监测");
+            Text("Driver",value.Driver=="mca" ? "MCA 限档" : value.Driver=="vote" ? "MCA 快充投票" : value.Driver=="sic" ? "MCA 限流" : value.Driver=="qti" ? "高通限流" : value.Driver=="oplus"?"OPlus 慢充":"仅监测");
             Text("Active",value.Active);
             Text("Stamp",value.At.ToString("HH:mm:ss")+"  更新");
             UpdateLinkage();
@@ -487,7 +487,7 @@ namespace ChargeTune
                 initial=state.QueueAmount.Value;
             target.Value=Math.Min(target.Maximum,keep?old:initial);
             if (!keep) percent.Value=state==null?100:state.QueuePercent ?? state.BasePercent ?? (state.Enabled ? state.Percent : null) ?? 100;
-            var candidates=state!=null && (state.Driver=="mca" || state.Driver=="sic") ? (currentMode ? new[]{1500,5000,9000,12000} : new[]{15,30,45,Math.Min(70,max)}) : currentMode?new[]{500,1000,1500,2000}:qti?new[]{3,5,8,10}:new[]{10,15,30,60};
+            var candidates=state!=null && (state.Driver=="mca" || state.Driver=="sic" || state.Driver=="vote") ? (currentMode ? new[]{1500,5000,9000,12000} : new[]{15,30,45,Math.Min(70,max)}) : currentMode?new[]{500,1000,1500,2000}:qti?new[]{3,5,8,10}:new[]{10,15,30,60};
             var values=candidates.Where(n=>n>=min && n<=max).Distinct().ToList();
             if(values.Count<4 && max>0)
                 values=Enumerable.Range(1,4).Select(i=>Math.Max(min,max*i/4)).Distinct().ToList();
@@ -517,7 +517,7 @@ namespace ChargeTune
                 Text("Estimate",index<0 ? "暂无可选档位" : "预计第 "+(index+1)+" 档 · "+state.McaSteps[index]+" mA"+
                     (currentMode ? "" : " ≈ "+Reading.Format(state.McaSteps[index]*state.Voltage/1000d,1)+" W"));
             }
-            else if (display && state.Driver=="sic" && !currentMode && state.Voltage.GetValueOrDefault()>0)
+            else if (display && (state.Driver=="sic" || state.Driver=="vote") && !currentMode && state.Voltage.GetValueOrDefault()>0)
             {
                 int ma=Math.Min(state.MaxMilliAmps,(int)Math.Floor(target.Value*1000d/state.Voltage.Value));
                 Text("Estimate","预计上限 "+ma+" mA ≈ "+Reading.Format(ma*state.Voltage/1000d,1)+" W");

@@ -93,11 +93,12 @@ namespace ChargeTune
             }
         }
         internal string Family;
-        internal int? McaLimit, McaLevel;
+        internal int? McaLimit, McaLevel, SingleLimit, MultiLimit;
+        internal string VoteState;
         internal bool McaMonitor { get { return Driver=="none" && (Family=="k90" || Family=="k90ultra"); } }
         internal int Warm, Hot, WarmCpu, HotCpu, Cpus;
         internal int MaxWatts, MaxMilliAmps, MinWatts, MinMilliAmps;
-        internal bool CurrentDriver { get { return Driver == "qti" || Driver == "mca" || Driver == "sic"; } }
+        internal bool CurrentDriver { get { return Driver == "qti" || Driver == "mca" || Driver == "sic" || Driver == "vote"; } }
         internal int[] McaSteps = new int[0];
         internal double? Voltage, Current, Temperature;
         internal double? Power { get { return Math.Abs(Current ?? 0) * (Current.HasValue ? Voltage : null); } }
@@ -125,6 +126,9 @@ namespace ChargeTune
             get
             {
                 if (!CanControl) return "仅监测";
+                if (Driver=="vote")
+                    return (VoteState=="masked" ? "其他限流 · " : VoteState=="changed" ? "需重新应用 · " : "") +
+                        "单泵 "+SingleLimit+" / 多泵 "+MultiLimit+" mA";
                 if (!Enabled) return "系统默认";
                 if (Driver == "oplus")
                     return Watts.HasValue && Percent.HasValue ? Watts + " W  ·  " + Percent + "%" : "已开启慢充";
@@ -223,6 +227,16 @@ namespace ChargeTune
             r.MaxMilliAmps = r.CurrentDriver ? Number(data,"max_ma",0,r.Driver=="qti"?3000:30000) ?? 0 : 0;
             r.MinMilliAmps = Number(data,"min_ma",1,30000) ?? 1;
             r.MinWatts = Number(data,"min_w",1,120) ?? 1;
+            if(r.Driver=="vote")
+            {
+                r.SingleLimit=Number(data,"vote_single",0,30000);
+                r.MultiLimit=Number(data,"vote_multi",0,30000);
+                r.VoteState=Get(data,"vote_state");
+                if(Get(data,"vote_reason")!="ready" || !r.SingleLimit.HasValue || !r.MultiLimit.HasValue ||
+                   r.MaxWatts>70 || r.MinMilliAmps<500 || r.MaxMilliAmps>20000 || r.MaxMilliAmps<r.MinMilliAmps ||
+                   !new[]{"idle","active","masked","changed"}.Contains(r.VoteState))
+                    throw new InvalidDataException("MCA 快充投票读数无效。");
+            }
             if(r.Driver=="mca")
             {
                 r.McaSteps=Get(data,"mca_steps").Split(',').Select(s=>{
@@ -282,7 +296,7 @@ namespace ChargeTune
     {
         const string Module = "sh /data/adb/modules/chargetune/ctl.sh";
         static readonly Regex Serial = new Regex(@"^[a-zA-Z0-9_:\.\[\]%][a-zA-Z0-9_:\.\[\]%\-]{0,191}\z",RegexOptions.CultureInvariant);
-        static readonly Regex Command = new Regex(@"^(status|restore|forget|cancel|(?:queue |now (?:qti|mca|oplus|sic) )?(?:watts [1-9][0-9]{0,2}( [1-9][0-9]{0,2})?|current [1-9][0-9]{0,4})|thermal (off|custom( [0-9]{2}){4}))\z",RegexOptions.CultureInvariant);
+        static readonly Regex Command = new Regex(@"^(status|restore|forget|cancel|(?:queue |now (?:qti|mca|oplus|sic|vote) )?(?:watts [1-9][0-9]{0,2}( [1-9][0-9]{0,2})?|current [1-9][0-9]{0,4})|thermal (off|custom( [0-9]{2}){4}))\z",RegexOptions.CultureInvariant);
         internal readonly string Binary;
 
         internal Bridge(string path) { Binary = path; }

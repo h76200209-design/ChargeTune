@@ -240,6 +240,23 @@ class ChargeModuleTest {
         assertFalse(dynamic.copy(maxMa = 13001).canInstant)
     }
 
+    @Test fun realTimeRequiresAnAvailableDriverAndTwoQuickReadings() {
+        val unavailable = read("driver=none\ninstant=1\nstatus=Charging\nmca_reason=flat\nmca_count=15\nsic_reason=thermal")
+        assertFalse(unavailable.canInstant)
+        assertEquals(15, unavailable.mcaCount)
+        val v = read("driver=vote\ninstant=1\nstatus=Charging\nmax_w=70\nmin_w=2\nmin_ma=500\nmax_ma=20000\n" +
+            "uv=4000000\nmca_reason=flat\nmca_count=15\nvote_reason=ready\nvote_state=masked\n" +
+            "vote_single=10500\nvote_multi=12600\nma=10500\nbase_ma=17500\nbase_w=70\nsaved=1\nmanual=1\nenabled=1")
+        val action = ModuleAction.Watts(70)
+        assertEquals("now vote watts 70", action.instantCommand(v))
+        assertTrue(action.matchesPower(v))
+        assertFalse(action.matchesPower(v.copy(voteMulti = 19000)))
+        assertFalse(action.matchesPower(v.copy(voteState = "changed")))
+        assertFalse(v.copy(voteSingle = null).canSet)
+        assertFalse(v.copy(maxW = 71).canSet)
+        assertFalse(v.copy(voteReason = "format").canSet)
+    }
+
     @Test fun sicCanLimitCurrentWithoutInventingAnyLevels() {
         val s = read("driver=sic\nstatus=Charging\ninstant=1\nqueue=idle\nmin_ma=500\nmax_ma=10500\n" +
             "min_w=2\nmax_w=42\nma=10500\nmca_level=2\nmca_reason=missing")

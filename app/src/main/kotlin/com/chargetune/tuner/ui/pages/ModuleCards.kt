@@ -104,7 +104,12 @@ private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
                     live.mcaReason == "ambiguous" -> "检测到两份不同的限流表"
                     live.mcaReason == "format" -> "限流表数据异常"
                     live.mcaReason == "control" -> "系统未开放可写的限流节点"
-                    live.mcaReason == "flat" -> "各档限值相同，电流接口不可写"
+                    live.mcaReason == "flat" -> when (live.voteReason) {
+                        "format" -> "快充列同值，未识别到单泵和多泵读数"
+                        "readonly" -> "快充列同值，快充投票节点只读"
+                        "missing" -> "快充列同值，未找到快充投票接口"
+                        else -> "快充列同值，请升级单刷模块并重启"
+                    }
                     live.mcaReason in listOf("table", "unreadable") -> "未读到限流表，电流接口不可写"
                     else -> "未检测到可写的充电接口"
                 })
@@ -127,7 +132,7 @@ private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
                 mutableStateOf((pending?.takeUnless { live.queueCurrent } ?: live.baseW?.takeIf { live.manual && it > 0 }
                     ?: live.watts?.takeIf { live.enabled && it > 0 }
                     ?: (when (live.driver) {
-                        ChargeDriver.MCA, ChargeDriver.SIC -> 30
+                        ChargeDriver.MCA, ChargeDriver.SIC, ChargeDriver.VOTE -> 30
                         ChargeDriver.QTI -> 8
                         else -> 15
                     }).coerceIn(live.minW, maxOf(live.minW, live.maxW))).toString())
@@ -173,6 +178,8 @@ private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
             val capped = !useMa && live.exceedsCeiling(value)
             val thermal = live.thermal != HeatMode.OFF && live.stage in listOf("warm", "hot", "sensor")
             val applied = when {
+                live.driver == ChargeDriver.VOTE && live.voteState == "changed" -> "需重新应用"
+                live.driver == ChargeDriver.VOTE && live.ma != null -> "${live.ma} mA"
                 !live.enabled -> "跟随系统"
                 mca -> "${live.mcaLevel} 档 · ${live.ma ?: "—"} mA"
                 currentDriver -> "${live.ma ?: "—"} mA"
@@ -199,6 +206,8 @@ private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
                 Column(horizontalAlignment = Alignment.End) {
                     Caption(when {
                         thermal -> "温控限充中"
+                        live.driver == ChargeDriver.VOTE && live.voteState == "masked" -> "其他限流生效"
+                        live.driver == ChargeDriver.VOTE -> "快充较低限值"
                         !useMa && live.enabled && previewMa != null && live.ma != null ->
                             "当前上限 ${live.estimateLimit(live.ma)}"
                         else -> "当前上限"
@@ -259,6 +268,7 @@ private fun ModuleChargeCard(app: AppState, live: ModuleStatus) {
                 live.mcaPreview(value, useMa)?.let { (row, ma) -> Caption("预计第 $row 档 · $ma mA") }
                 Caption(when (live.driver) {
                     ChargeDriver.MCA -> "MCA · 本机 ${live.mcaSteps.size} 档 · 向下选档"
+                    ChargeDriver.VOTE -> "快充 · 单泵 ${live.voteSingle} / 多泵 ${live.voteMulti} mA"
                     ChargeDriver.SIC -> "MCA 电流上限 · 恢复到首次读数"
                     ChargeDriver.QTI -> "高通限流 · 按电压换算"
                     else -> "OPlus 慢充"
@@ -349,7 +359,7 @@ internal fun CustomModeCard(app: AppState, live: ModuleStatus?, expanded: Boolea
                     if (live.conflict) Caption("系统已接管限充，请在功率页检查快照。")
                     if (live.canSet) when (live.driver) {
                         ChargeDriver.MCA -> Caption("温热按 1500 mA 选档，高温用最低档。")
-                        ChargeDriver.SIC -> Caption("温热 1500 mA，高温 750 mA。")
+                        ChargeDriver.SIC, ChargeDriver.VOTE -> Caption("温热 1500 mA，高温 750 mA。")
                         ChargeDriver.QTI -> Caption("温热限流 1500 mA，高温限流 750 mA。")
                         ChargeDriver.OPLUS -> Caption("温热限充 15 W，高温限充 8 W。")
                         ChargeDriver.NONE -> Unit

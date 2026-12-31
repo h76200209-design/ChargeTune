@@ -12,17 +12,17 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "module"
 # Module releases may advance independently of the two signed/versioned clients.
-NAME = "ChargeTune-1.6.0"
+NAME = "ChargeTune-1.6.1"
 INSTALL = NAME + "-Module.zip"
 APK = NAME + ".apk"
 EXE = NAME + ".exe"
-APP_CODE = "11"
-APP_VERSION = "1.6.0"
+APP_CODE = "12"
+APP_VERSION = "1.6.1"
 APP_ID = "com.chargetune.tuner"
 ENGINE_DIGEST = "d38020534be59e2c8ba641bf7911ed72209909db212532699b48e72319379aad"
 APP_CERT = "ec3e07ab6640be3cbad5795214a2c0cbd19c3a157eb9e2a973128af5ac53cb66"
-APP_SHA256 = "de5fd58fb5f710af860c3e3f24f99a0c8f69693115f589f00655e16ce653bbdc"
-EXE_SHA256 = "0d9d0f63f6dc1950534218f8f1e66652914b116b9242bfbaa9109873bcb6c3aa"
+APP_SHA256 = "609bf3b36428c18d0527f8fa57297e53712f095c39873e9241dc4a329e7f374b"
+EXE_SHA256 = "84adcbf2b0ec799a2efdf9645aaa92d0078cc6dc1514a32e802ef9672097bd5f"
 CONTENTS = (
     "module.prop", "skip_mount", "customize.sh", "service.sh", "uninstall.sh",
     "action.sh", "ctl.sh", "lib/power.sh", "lib/thermal.sh", "lib/xiaomi.sh", "lib/Eclipse", "lib/companion.sh",
@@ -156,7 +156,7 @@ def build_module(apk, engine=None):
             body += "\n"
         data[member] = body.encode("utf-8")
     prop = dict(line.split("=", 1) for line in data["module.prop"].decode("utf-8").splitlines())
-    if (prop["id"], prop["version"], prop["versionCode"]) != ("chargetune", "v1.6.0", "12"):
+    if (prop["id"], prop["version"], prop["versionCode"]) != ("chargetune", "v1.6.1", "13"):
         raise ValueError("Unexpected module id or version")
     data["app/ChargeTune.apk"] = apk
     data["app/ChargeTune.sha256"] = (hashlib.sha256(apk).hexdigest() + "\n").encode("ascii")

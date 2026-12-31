@@ -54,8 +54,10 @@ const screenshot = async (page,file) => {
           if(op==="cancel") Object.assign(d,{queue:"idle"});
           if(op==="watts"||op==="current"){
             const w = d.driver==="oplus"?args[0]:"";
-            let ma = ["mca","sic","qti"].includes(d.driver)?(op==="watts"?Math.floor(1e9*args[0]/d.uv):args[0]):"";
+            let ma = ["mca","sic","qti","vote"].includes(d.driver)?(op==="watts"?Math.floor(1e9*args[0]/d.uv):args[0]):"";
             if (["mca","sic"].includes(d.driver)) ma = Math.min(ma, d.max_ma);
+            if (d.driver === "vote") Object.assign(d,{vote_single:Math.min(ma,10500),vote_multi:Math.min(ma,13500),
+              vote_state:ma>10500?"masked":"active"});
             if (d.driver === "mca") {
               const steps=d.mca_steps.split(",").map(Number);
               d.mca_level=steps.findIndex(n=>n<=ma)+1;
@@ -259,6 +261,18 @@ const screenshot = async (page,file) => {
     await set(p,'target',17);await p.dispatchEvent("#target","change");await settled(p);
     assert.equal((await callLog(p)).length,3);
     await click(p,"apply");assert.equal((await callLog(p)).at(-1),"queue watts 17");
+    await p.close();
+
+    p = await open({device:"other",driver:"vote",family:"none",max_ma:20000,min_ma:500,max_w:70,min_w:2,
+      vote_single:10500,vote_multi:13500,vote_reason:"ready",vote_state:"idle",mca_reason:"flat",mca_count:15,
+      instant:1,queue:"idle",uv:4000000,ma:10500,manual:0,enabled:0});
+    await p.click("#presets button[value='30']");await settled(p);
+    assert.deepEqual(await callLog(p),["now vote watts 30"]);
+    assert.match(await p.textContent("#active"),/单泵 7500 .*多泵 7500/);
+    await p.click("#presets button[value='70']");await settled(p);
+    assert.equal((await callLog(p)).at(-1),"now vote watts 70");
+    assert.match(await p.textContent("#active"),/其他限流 .*10500 .*13500/);
+    await screenshot(p,"quick-vote");
     await p.close();
 
     p = await open({device:"annibale",driver:"sic",family:"k90",max_ma:10500,min_ma:500,max_w:70,min_w:2,

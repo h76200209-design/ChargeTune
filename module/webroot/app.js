@@ -65,7 +65,7 @@
   const errorText = code => Object.hasOwn(messages, code) ? messages[code] : "操作未能完成，请刷新后检查设备状态。";
   const sliders = ["warm", "hot", "warm_cpu", "hot_cpu"];
   const mcaName = d => d?.family === "k90" ? "K90" : d?.family === "k90ultra" ? "K90 Ultra" : "";
-  const keys = ["ok", "enabled", "manual", "saved", "conflict", "level", "temp", "uv", "ua", "watts", "mca_level", "mca_ma",
+  const keys = ["ok", "enabled", "manual", "vote_single", "vote_multi", "saved", "conflict", "level", "temp", "uv", "ua", "watts", "mca_level", "mca_ma",
     "percent", "ma", "min_w", "min_ma", "max_w", "max_ma", "base_w", "base_pct", "base_ma", "worker", "queue_amount", "queue_pct", "cpus", "paused", "instant", ...sliders];
   let model = null, offline = "", drawTemp = false, writing = false;
   let mode = "watts", amount = 15, ratio = 100, dirty = false, planDirty = false;
@@ -94,7 +94,7 @@
   // Both managers expose the same native callback ABI. Only these commands ever reach it.
   function run(args) {
     const token = args.join(" ");
-    const valid = /^(?:status|restore|forget|cancel|(?:queue |now (?:oplus|mca|qti|sic) )?(?:current [1-9][0-9]{0,4}|watts [1-9][0-9]{0,2}(?: [1-9][0-9]{0,2})?)|thermal (?:off|custom \d\d \d\d \d\d \d\d))$/;
+    const valid = /^(?:status|restore|forget|cancel|(?:queue |now (?:oplus|mca|qti|sic|vote) )?(?:current [1-9][0-9]{0,4}|watts [1-9][0-9]{0,2}(?: [1-9][0-9]{0,2})?)|thermal (?:off|custom \d\d \d\d \d\d \d\d))$/;
     if (!valid.test(token)) return Promise.reject("invalid");
     const command = "sh /data/adb/modules/chargetune/ctl.sh " + token;
     return new Promise((resolve, reject) => {
@@ -150,7 +150,7 @@
   const targetLabel = () => amount + " " + unit();
   const isOplus = () => model?.driver === "oplus";
   const isMca = () => model?.driver === "mca";
-  const currentDriver = () => isMca() || model?.driver === "qti" || model?.driver === "sic";
+  const currentDriver = () => isMca() || model?.driver === "qti" || model?.driver === "sic" || model?.driver === "vote";
   const instant = () => model?.instant === 1 && model.status === "Charging" && writable();
   const minimum = () => (mode === "current" ? model?.min_ma : model?.min_w) || 1;
   const hasDriver = () => isOplus() || currentDriver();
@@ -330,7 +330,7 @@
   }
   function updatePresetButtons(bound) {
     const group = byId("presets");
-    const choices = isMca() || model.driver === "sic" ? (mode === "current" ? [1500,5000,9000] : [15,30,45])
+    const choices = isMca() || ["sic","vote"].includes(model.driver) ? (mode === "current" ? [1500,5000,9000] : [15,30,45])
       : mode === "current" ? [500,1000,1500,2000,2500,3000]
       : isOplus() ? [10,15,30,50] : [3,5,8,10,12,15,20];
     let values = choices.filter(p => p>=minimum() && p<=bound);
@@ -385,7 +385,7 @@
           (mode === "watts" ? " ≈ "+Math.floor(ma * model.uv / 1e8) / 10+" W" : "");
       } else if (mode==="watts" && voltage(model)) {
         const ma = Math.min(model.max_ma, Math.floor(amount * 1e9 / model.uv));
-        estimate = model.driver === "sic" ? "预计上限 "+ma+" mA ≈ "+Math.floor(ma * model.uv / 1e8) / 10+" W" : "约 "+ma+" mA";
+        estimate = ["sic","vote"].includes(model.driver) ? "预计上限 "+ma+" mA ≈ "+Math.floor(ma * model.uv / 1e8) / 10+" W" : "约 "+ma+" mA";
       } else {
         estimate = "电流上限 "+bound+" mA";
       }
@@ -422,7 +422,7 @@
     }
     else if (!hasDriver()) reason = "未检测到可用的限流或慢充接口，当前仅显示读数。";
     else if (!writable()) reason = "接口读数不完整，暂不能调节。请刷新或检查驱动权限。";
-    txt("driver",!model ? "未连接" : isOplus() ? "系统慢充" : isMca() ? "MCA 限档" : model.driver==="sic" ? "MCA 限流" : hasDriver() ? "高通限流" : mcaName(model) ? "MCA 只读" : "仅监测");
+    txt("driver",!model ? "未连接" : isOplus() ? "系统慢充" : isMca() ? "MCA 限档" : model.driver==="vote" ? "MCA 快充投票" : model.driver==="sic" ? "MCA 限流" : hasDriver() ? "高通限流" : mcaName(model) ? "MCA 只读" : "仅监测");
     txt("reason",reason);
     show("blocked", !!reason);
     show("forget",canForget());
@@ -436,6 +436,8 @@
     const stage = !activeThermal() ? "" : pausedThermal() ? " · 自定义已暂停"
       : model.therm_error === "charge" ? " · 限充暂停"
       : ["hot","warm","sensor"].includes(model.stage) ? " · 自动限充" : "";
+    if (model.driver==="vote") actual=(model.vote_state==="masked" ? "其他限流 · " :
+      model.vote_state==="changed" ? "需重新应用 · " : "")+"单泵 "+model.vote_single+" / 多泵 "+model.vote_multi+" mA";
     txt("active","当前 "+actual+stage);
     drawControls();
   }
@@ -522,7 +524,12 @@
     drawPlan();
   }
   function accept(data) {
-    if (!["oplus","qti","mca","sic","none"].includes(data.driver)) throw "format";
+    if (!["oplus","qti","mca","sic","vote","none"].includes(data.driver)) throw "format";
+    if (data.driver === "vote" && (data.vote_reason!=="ready" ||
+        !["active","masked","idle","changed"].includes(data.vote_state) ||
+        !integer(data.vote_single,0,30000) || !integer(data.vote_multi,0,30000) ||
+        !integer(data.min_ma,500,20000) || !integer(data.max_ma,data.min_ma,20000) ||
+        !integer(data.max_w,0,70))) throw "format";
     if (data.driver === "mca") {
       data.rows = (data.mca_steps || "").split(",").map(Number);
       if (!integer(data.rows.length,2,32) || data.rows[0] <= data.rows.at(-1) ||
@@ -622,6 +629,9 @@
           (request[2] === "watts" ? response.base_w !== request[3] :
             request[1] === "mca" ? response.base_ma !== model.rows.find(n => n <= request[3] && n <= model.max_ma) :
               response.base_ma !== request[3]) ||
+          (request[1] === "vote" && (!integer(response.base_ma,500,response.max_ma) ||
+            !["active","masked"].includes(response.vote_state) ||
+            !integer(response.vote_single,0,response.base_ma) || !integer(response.vote_multi,0,response.base_ma))) ||
           (["sic","mca"].includes(request[1]) && (!integer(response.base_ma,1,response.max_ma) ||
             !integer(response.ma,1,response.base_ma))) ||
           (request[1] === "oplus" && response.base_pct !== request[4]))) throw "readback";

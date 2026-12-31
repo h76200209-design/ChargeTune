@@ -16,7 +16,7 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True
-from backend import BUILD, MODULE, ENGINE_SHA, FAKE_SHA, copy_controller, text, wired_table
+from backend import mock_votes, BUILD, MODULE, ENGINE_SHA, FAKE_SHA, copy_controller, text, wired_table
 
 
 SERIAL = "emulator-5582"
@@ -46,6 +46,10 @@ def run(command):
 
 def prepare(home):
     copy_controller(home)
+    mock_votes(home)
+    text(home / "other", "10500 13500")
+    text(home / "interface.fixture", "buck eff_client:battery 2300\nquick single:eff_client:system 10500 multi:eff_client:system 13500\nwl_buck eff_client:wireless 2500")
+    (home / "flat.table").write_bytes((17600).to_bytes(4, "big")*150)
     path = home / "module/ctl.sh"
     source = path.read_text(encoding="utf-8")
     stub = 'start_worker() { :; }\n'
@@ -235,6 +239,15 @@ def exercise():
     ctl("now mca watts 30", driver="mca", family="none", ma=7000, mca_level=5, mca_source="proc")
     ctl("restore", mca_level=2, saved=0)
     print("PASS live other-board 12-row MCA, missing-table SIC and nonzero restore", flush=True)
+    ci="sys/class/xm_power/charger/charge_interface"
+    run("mkdir -p "+ci+" && cp interface.fixture "+ci+"/ichg_limit && cp flat.table ./mock-proc/device-tree/soc@4/mca_charger_thermal/wired_thermal && echo 1 > "+MCA+"/wired_thermal_remove")
+    ctl(driver="vote", mca_count=15, mca_reason="flat", vote_reason="ready")
+    ctl("now vote watts 30", ma=7500, vote_state="active", vote_single=7500, vote_multi=7500)
+    ctl("now vote watts 70", ma=10500, base_ma=17500, vote_state="masked", vote_multi=13500)
+    ctl("restore", saved=0, vote_state="idle")
+    assert run("cat sent").splitlines()==["ctune quick 7500#7500","ctune quick 17500#17500","ctune quick 30000#30000"]
+    assert run("cat "+MCA+"/wired_thermal_remove")=="1"
+    print("PASS flat 15-row dual pump client, stricter system limits and client-only restore", flush=True)
 
 
 def main():

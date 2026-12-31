@@ -66,7 +66,7 @@ namespace ChargeTune
             {
                 path=args[0];
                 var exe=Assembly.LoadFile(args[1]);
-                Assert(exe.GetName().Version.ToString()=="1.6.0.0","embedded version");
+                Assert(exe.GetName().Version.ToString()=="1.6.1.0","embedded version");
                 Assert(exe.GetManifestResourceStream("ChargeTune.Live.xaml")!=null,"XAML embedded");
                 string fake=Path.Combine(path,"MockAdb.exe");
                 Environment.SetEnvironmentVariable("CHARGETUNE_MOCK_FAULT",null);
@@ -249,6 +249,12 @@ namespace ChargeTune
                 var dynamicTable=Reading.Parse(wired.Substring(0,wired.IndexOf("mca_steps=")).Replace("family=k90","family=none")+
                     "mca_steps=13500,10500,8500,6000,3500,1500,500\ninstant=1\nqueue=idle");
                 Assert(dynamicTable.CanInstant && dynamicTable.Command(false,30,0)=="now mca watts 30","other-board gesture");
+                var vote=Reading.Parse("ct=1\nok=1\ndriver=vote\nmin_ma=500\nmax_ma=20000\nmin_w=2\nmax_w=70\nuv=4000000\n"+
+                    "enabled=1\nsaved=1\nconflict=0\nmanual=1\nstatus=Charging\ninstant=1\nqueue=idle\nvote_reason=ready\n"+
+                    "vote_single=10500\nvote_multi=13500\nvote_state=masked\nma=10500\nbase_ma=17500\nbase_w=70\n");
+                Assert(vote.CanInstant && vote.Command(false,70,0)=="now vote watts 70","quick vote gesture");
+                Assert(vote.Active.Contains("10500") && vote.Active.Contains("13500"),"show both effective pump limits");
+                Reject(()=>vote.Command(false,71,0),"vote target over limit");
                 var sic=Reading.Parse("ct=1\nok=1\ndriver=sic\nmin_ma=500\nmax_ma=10500\nmin_w=2\nmax_w=70\nuv=4000000\n"+
                     "instant=1\nstatus=Charging\nsaved=0\nconflict=0\nenabled=1\nma=10500\nqueue=idle");
                 Assert(sic.CanInstant && sic.Command(false,30,0)=="now sic watts 30","MCA current-only gesture");

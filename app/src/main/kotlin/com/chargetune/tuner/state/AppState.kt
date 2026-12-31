@@ -518,6 +518,8 @@ class AppState(
                         else "${(action as ModuleAction.Current).ma} mA"
                     if (reply.thermal != HeatMode.OFF && reply.stage in setOf("warm","hot","sensor"))
                         "目标 $goal · 温控中"
+                    else if (reply.driver == ChargeDriver.VOTE && reply.voteState == "masked")
+                        "目标 $goal · 另有限流，快充票未独立确认"
                     else if (action is ModuleAction.Watts && reply.exceedsCeiling(action.value))
                         "目标 $goal · 当前上限 ${reply.estimateLimit(reply.ma)}"
                     else "已设置 $goal"
@@ -545,7 +547,13 @@ class AppState(
                 val module = live
                 if (module != null) {
                     appendLine("ChargeTune ${module.driver} · ${module.error} · 冲突 ${module.conflict}")
-                    appendLine("MCA ${module.mcaSource ?: "—"} · ${module.mcaReason ?: "—"} · ${module.mcaSteps.size} 档 · 即调 ${module.instant}")
+                    val count = module.mcaCount ?: module.mcaSteps.size.takeIf { it > 0 }
+                    val table = if (module.mcaReason == "flat") "快充列同值" else module.mcaReason ?: "—"
+                    appendLine("MCA ${module.mcaSource ?: "—"} · $table · ${count ?: "未知"} 行 · 即调 ${module.canInstant}")
+                    appendLine("直接电流 ${module.sicReason ?: "未知"} · 快充投票 ${module.voteReason ?: "未知"}")
+                    if (module.voteReason == "ready") {
+                        appendLine("单泵 ${module.voteSingle} mA · 多泵 ${module.voteMulti} mA · ${module.voteState}")
+                    }
                     appendLine("功率预约  ${module.queueState.ifEmpty { "旧版" }}  ${module.queuedText.orEmpty()}  ${module.queueError}")
                     appendLine("自定义档 ${module.thermal?.label ?: "—"} · ${module.stage} · CPU ${module.cpus} 簇")
                     if (xiaomiDevice) appendLine("小米专属 · 定制温控 ${module.xiaomi} / ${module.eclipse} · ${module.xiaomiError} · 自定义档暂停 ${module.paused}")

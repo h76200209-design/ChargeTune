@@ -1,22 +1,24 @@
-# ChargeTune 1.6.0
+# ChargeTune 1.6.1
 
 在手机上查看电池侧功率、调节充电上限、预约下一次充电和管理温度自定义档。配套的 Windows 客户端可离线编辑 DTBO，也可以通过 ADB 操作手机上的同一模块。
 
-[安装、机型支持和回退说明](ChargeTune-1.6.0.md) · [Windows 客户端](desktop/README.md) · [本版审查与测试](VALIDATION.md)
+[安装、机型支持和回退说明](ChargeTune-1.6.1.md) · [Windows 客户端](desktop/README.md) · [本版审查与测试](VALIDATION.md)
+
+**[下载手机单刷包](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/ChargeTune-1.6.1-Module.zip>)** · [APK](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/ChargeTune-1.6.1.apk>) · [Windows EXE](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/ChargeTune-1.6.1.exe>) · [完整包](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/ChargeTune-1.6.1-Bundle.zip>) · [源码 ZIP](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/ChargeTune-1.6.1-Source.zip>) · [SHA-256](<https://github.com/h76200209-design/ChargeTune/raw/refs/heads/downloads/v1.6.1/SHA256SUMS.txt>) · [历史版本与截图](https://github.com/h76200209-design/ChargeTune/tree/downloads)
 
 ## 先选对文件
 
 | 文件 | 用途 |
 | --- | --- |
-| `ChargeTune-1.6.0-Module.zip` | 手机在 Root 管理器的模块页安装这个 ZIP，启用后重启。首次启动会尝试为主用户安装或升级 APK。 |
-| `ChargeTune-1.6.0.apk` | 单独补装应用。应用和管理器 WebUI 都可以操作同一个后台服务。 |
-| `ChargeTune-1.6.0.exe` | Windows 桌面工具。离线查看镜像不需要手机。 |
-| `ChargeTune-1.6.0-Bundle.zip` | 可解压的配套文件和校验清单。 |
+| `ChargeTune-1.6.1-Module.zip` | 手机在 Root 管理器的模块页安装这个 ZIP，启用后重启。首次启动会尝试为主用户安装或升级 APK。 |
+| `ChargeTune-1.6.1.apk` | 单独补装应用。应用和管理器 WebUI 都可以操作同一个后台服务。 |
+| `ChargeTune-1.6.1.exe` | Windows 桌面工具。离线查看镜像不需要手机。 |
+| `ChargeTune-1.6.1-Bundle.zip` | 可解压的配套文件和校验清单。 |
 
 **GitHub 的 Source code 压缩包是开发用工程。请勿直接当作手机模块刷入。** 安装模块时不会自动修改充电目标、温控或分区。调节需 root 及本机兼容的驱动。
 
-- 从 1.5.x 升级请覆盖安装模块并重启。MCA 实时目标与预约最高 70 W，驱动上限按本机档位、原始限流和温控分别处理。功率页现在是首页，充电时点快捷值或拖动滑块松手即可写入并回读。未充电时可设置一次性预约。功率请求和电池侧读数分开显示。
-- 小米 13 Pro、MIX 4、REDMI K90、REDMI K90 Ultra、一加 Ace 6 至尊版和真我 GT7 Pro 均有对应的镜像识别与编辑逻辑。实时调节另行检测 OPlus、高通和 MCA 接口。MCA 从本机设备树选档，缺表或整表同值时尝试单独的电流上限。机型和固定表摘要不参与实时写入授权。
+- 从 1.6.0 或 1.5.x 升级请覆盖安装模块并重启。MCA 实时目标与预约最高 70 W，驱动上限按本机档位、原始限流和温控分别处理。功率页现在是首页，充电时点快捷值或拖动滑块松手即可写入并回读。未充电时可设置一次性预约。功率请求和电池侧读数分开显示。
+- 小米 13 Pro、MIX 4、REDMI K90、REDMI K90 Ultra、一加 Ace 6 至尊版和真我 GT7 Pro 均有对应的镜像识别与编辑逻辑。实时调节另行检测 OPlus、高通和 MCA 接口。MCA 从本机设备树选档，缺表或快充列同值时尝试独立快充投票、可用的高通限流或直接电流接口。投票分别核对单泵和多泵的有效限值，只改变 ChargeTune 自己的快充请求。机型和固定表摘要不参与实时写入授权。
 - 温度联动统一为「自定义」。兼容的小米系设备另有「小米专属 · 定制温控」。切换定制时自定义档暂停，恢复官方后按原参数继续。高温触发最大可设 52 °C，默认 43 °C。这一范围不代表推荐工作温度。
 - 在「功率 → 循环与容量」查看可用接口。改写前备份，恢复真实循环时读取最新独立计数。没有独立计数时不提供循环改写。
 - 新版默认冰川青，保留浅色、深色和已有主题。点功率页右上角四格图标可拖动首页卡片，点「完成」保存。设置里可以单独切换液态玻璃和简化动效。界面只在前台绘制曲线，温度联动和预约由模块在手机本地执行。

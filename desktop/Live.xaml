@@ -210,7 +210,7 @@
                     <Canvas Width="36" Height="36"><Path Fill="White" Data="M21,4.5L8.6,20H16.9L14.5,31.5L27.5,15H19.2Z"/></Canvas>
                 </Border>
                 <TextBlock Text="ChargeTune" Margin="10,0,9,3" FontWeight="Bold" FontSize="25" VerticalAlignment="Center"/>
-                <TextBlock Text="1.6.0" Style="{StaticResource caption}" Margin="0,5,0,0"/>
+                <TextBlock Text="1.6.1" Style="{StaticResource caption}" Margin="0,5,0,0"/>
             </StackPanel>
             <Border x:Name="Navigation" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource glassCard}" Padding="4">
                 <StackPanel Orientation="Horizontal">
