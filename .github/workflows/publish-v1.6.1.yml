@@ -1,0 +1,44 @@
+name: Publish ChargeTune 1.6.1
+on:
+  push:
+    branches: [publish-v1.6.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.event.created && github.repository == 'h76200209-design/ChargeTune'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the pinned assets and publish v1.6.1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/319cb9260cd66575159dc9bdc7df2a6bd50d4357" --jq .content | base64 --decode > 'ChargeTune-1.6.1-Module.zip'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/36a7d232e4b74f21357b7709020c962c8f1c42f1" --jq .content | base64 --decode > 'ChargeTune-1.6.1.apk'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/b30b10c0cc93766ad6fa213a9c64c9eda2283fc8" --jq .content | base64 --decode > 'ChargeTune-1.6.1.exe'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/c561bc5d13d27913a07c465063fd29e9fbf927d5" --jq .content | base64 --decode > 'ChargeTune-1.6.1-Bundle.zip'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/bd0405a03f21d181ed4549ebe949a3f7c3e47524" --jq .content | base64 --decode > 'ChargeTune-1.6.1-Source.zip'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/68abc9d4f97c11c8a7d5d7e6f5e3a25cf148fdc6" --jq .content | base64 --decode > 'ChargeTune-1.6.1.md'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/a2115d212cb57eccef81f62c8ffd30a22711b05a" --jq .content | base64 --decode > 'VALIDATION.md'
+          gh api "repos/h76200209-design/ChargeTune/git/blobs/7979403f0b3a1048e8a48ceeaa7ce1088d817f26" --jq .content | base64 --decode > 'SHA256SUMS.txt'
+          echo '6d9fe5eccd2e5d727130a08dbfe06300e01cc10bc637348978d0693dfc6bf1bb  SHA256SUMS.txt' | sha256sum --check -
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## 手机安装
+
+          请在 Root 管理器覆盖安装 **ChargeTune-1.6.1-Module.zip** 并重启。模块会尝试自动更新 APK。只换 APK 会继续使用旧的后台控制器。Bundle 和 Source code 均不能作为模块刷入。
+
+          ## 本次修复
+
+          - 当 MCA 快充列全部同值且设备开放兼容接口时，改用独立的快充电流请求，分别检查单泵与多泵回读。适用于支持此接口的有线快充设备。
+          - 功率页可直接选 30 W、70 W 或拖动滑块，支持恢复。70 W 是请求上限，实际功率另行采样。系统限制较低时显示「其他限流生效」。
+          - 修复「0 档」与「即调 true」同屏误导的问题，分别说明表行数、可用接口和受限原因。手机应用、模块 WebUI 和 Windows 客户端同步更新。
+
+          [使用说明](https://github.com/h76200209-design/ChargeTune/blob/10fe40143e29888941af2c88d18204eb0291c1f0/ChargeTune-1.6.1.md) · [测试与限制](https://github.com/h76200209-design/ChargeTune/blob/10fe40143e29888941af2c88d18204eb0291c1f0/VALIDATION.md) · [截图与 1.6.0 归档](https://github.com/h76200209-design/ChargeTune/tree/downloads)
+
+          已通过离线测试与 Android 17 模拟器验证，未在实体手机上刷入或实测功率。APK 沿用项目开发证书，EXE 未签名。
+          NOTES
+          gh release create v1.6.1 --repo h76200209-design/ChargeTune --target 10fe40143e29888941af2c88d18204eb0291c1f0 --latest --title 'ChargeTune 1.6.1 · MCA 快充调节与双路回读' --notes-file notes.md ChargeTune-1.6.1-Module.zip ChargeTune-1.6.1.apk ChargeTune-1.6.1.exe ChargeTune-1.6.1-Bundle.zip ChargeTune-1.6.1-Source.zip ChargeTune-1.6.1.md VALIDATION.md SHA256SUMS.txt
